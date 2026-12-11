@@ -56,7 +56,7 @@
     } catch (e) {}
   }
   /* baked word audio, one shared bank for every book; device voice if it is missing */
-  var WORD_BASE = 'https://mrjkorea.github.io/mrj-readers-words/w/';
+  var WORD_BASE = 'https://mrjkorea.github.io/mrj-readers/words/';
   function slug(w) {
     return (w || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   }
