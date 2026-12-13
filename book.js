@@ -102,6 +102,25 @@
     for (var k = 0; k < ws.length; k++) ws[k].classList.toggle('now', +ws[k].dataset.i === i);
   }
 
+  /* ---------- page clip (animated picture) ---------- */
+  function addClip(media, n) {
+    if (!media) return;
+    var src = asset('p' + n + '.mp4');
+    fetch(src, { method: 'HEAD' }).then(function (r) {
+      if (!r.ok) return;
+      var v = document.createElement('video');
+      v.playsInline = true; v.loop = true; v.muted = true; v.preload = 'none';
+      v.setAttribute('class', 'clipvideo');
+      v.src = src;
+      var b = el('button', 'clipbtn', '\u25B6 Watch it move');
+      b.onclick = function () {
+        v.classList.add('on'); b.classList.add('gone');
+        var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+      };
+      media.appendChild(v); media.appendChild(b);
+    }).catch(function () {});
+  }
+
   /* ---------- steps ---------- */
   function buildSteps() {
     steps = ['listen', 'read'];
@@ -205,6 +224,7 @@
       '<div class="gate" id="gate"></div>';
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
+    addClip($('.media', c), pi + 1);
     $('.h', c).textContent = pg.h || '';
     if (!pg.h) $('.h', c).classList.add('hidden');
     renderText($('.text', c), pg.t, pi);
