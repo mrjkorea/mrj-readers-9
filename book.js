@@ -105,20 +105,25 @@
   /* ---------- page clip (animated picture) ---------- */
   function addClip(media, n) {
     if (!media) return;
-    var src = asset('p' + n + '.mp4');
-    fetch(src, { method: 'HEAD' }).then(function (r) {
-      if (!r.ok) return;
-      var v = document.createElement('video');
-      v.playsInline = true; v.loop = true; v.muted = true; v.preload = 'none';
-      v.setAttribute('class', 'clipvideo');
-      v.src = src;
-      var b = el('button', 'clipbtn', '\u25B6 Watch it move');
-      b.onclick = function () {
-        v.classList.add('on'); b.classList.add('gone');
-        var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
-      };
-      media.appendChild(v); media.appendChild(b);
-    }).catch(function () {});
+    var pad = (n < 10 ? '0' : '') + n;
+    var names = [asset('p' + pad + '.mp4'), asset('p' + n + '.mp4')];
+    (function tryAt(i) {
+      if (i >= names.length) return;
+      var src = names[i];
+      fetch(src, { method: 'HEAD' }).then(function (r) {
+        if (!r.ok) { tryAt(i + 1); return; }
+        var v = document.createElement('video');
+        v.playsInline = true; v.loop = true; v.muted = true; v.preload = 'none';
+        v.setAttribute('class', 'clipvideo');
+        v.src = src;
+        var b = el('button', 'clipbtn', '\u25B6 Watch it move');
+        b.onclick = function () {
+          v.classList.add('on'); b.classList.add('gone');
+          var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+        };
+        media.appendChild(v); media.appendChild(b);
+      }).catch(function () { tryAt(i + 1); });
+    })(0);
   }
 
   /* ---------- steps ---------- */
