@@ -96,3 +96,61 @@ button.b:disabled{opacity:.4}
 .media .clipvideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;
  transition:opacity .3s;z-index:2;pointer-events:none;background:#000}
 .media .clipvideo.on{opacity:1;pointer-events:auto}
+
+/* ---------- colorful steps (Jay 2026-12-15) ---------- */
+body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1ee 100%);background-attachment:fixed}
+.tabs{position:sticky;top:6px;z-index:20;padding:6px;border-radius:14px;background:rgba(255,255,255,.86);box-shadow:0 4px 14px rgba(16,26,36,.08);backdrop-filter:blur(6px)}
+.tabs button{border-width:2px;color:#203040}
+.tabs button.tab-listen{background:#e3efff;border-color:#9cc2ff;color:#17458f}
+.tabs button.tab-listen.on{background:#2563eb;border-color:#1d4ed8;color:#fff}
+.tabs button.tab-read{background:#ddf5e6;border-color:#7ac99c;color:#13633d}
+.tabs button.tab-read.on{background:#1f9d63;border-color:#177a4d;color:#fff}
+.tabs button.tab-song{background:#f0e4ff;border-color:#bd9aef;color:#5b2c91}
+.tabs button.tab-song.on{background:#8b5cf6;border-color:#7340e0;color:#fff}
+.tabs button.tab-say{background:#ffead0;border-color:#f2ad63;color:#964700}
+.tabs button.tab-say.on{background:#ef8a1f;border-color:#d97612;color:#fff}
+.tabs button.tab-quiz{background:#ffe2e2;border-color:#f09292;color:#9b1c1c}
+.tabs button.tab-quiz.on{background:#e04b4b;border-color:#c93434;color:#fff}
+
+.card{border-top:6px solid var(--line);box-shadow:0 8px 24px rgba(20,32,43,.09)}
+.card.step-listen{border-top-color:#3b82f6;background:#f4f9ff}
+.card.step-read{border-top-color:#1f9d63;background:#f3fcf7}
+.card.step-song{border-top-color:#8b5cf6;background:#fbf6ff}
+.card.step-say{border-top-color:#ef8a1f;background:#fff9f0}
+.card.step-quiz{border-top-color:#e04b4b;background:#fff5f5}
+.card.step-listen .h{color:#123c7c}
+.card.step-read .h{color:#0f5b39}
+.card.step-song .h{color:#4e2385}
+.card.step-say .h{color:#7d3d00}
+.card.step-quiz h2{color:#9b1c1c}
+.card.step-listen .b.primary{background:#2563eb;border-color:#2563eb}
+.card.step-read .b.primary{background:#1f9d63;border-color:#1f9d63}
+.card.step-song .b.primary{background:#8b5cf6;border-color:#8b5cf6}
+.card.step-say .b.primary{background:#ef8a1f;border-color:#ef8a1f}
+.card.step-quiz .b.primary{background:#e04b4b;border-color:#e04b4b}
+.card.step-listen .b.listen-again{background:#dbeafe;border-color:#93b8f5;color:#17458f}
+.card.step-quiz .opt{border-left:5px solid #f0a0a0;background:#fff}
+.card.step-quiz .opt.sel{background:#ffe0e0;border-color:#e04b4b;border-left-color:#c93434}
+.card.step-quiz .quiz h2{font-size:19px}
+.text .w.hl{background:#bdebd7;box-shadow:inset 0 -3px 0 #177a57;color:#0d3a28}
+.card.step-listen .text .w{cursor:default}
+.card.step-read .text .w{cursor:pointer}
+.card.step-read .text .w:hover{background:#e3f6ea}
+.card.step-listen .text .w.now{background:#ffd95a;box-shadow:0 0 0 3px #ffe9a0}
+.card.step-read .gate{color:#177a57;font-weight:700;font-size:13px;padding-bottom:10px}
+.card.step-read .gate:empty{display:none}
+
+/* pronunciation result chips — same bands as decodables */
+.score .band{display:inline-block;min-width:72px;padding:4px 14px;border-radius:999px;font-weight:900;color:#132018}
+.score .band.green{background:#b7f0d2;color:#0d5c36}
+.score .band.yellow{background:#ffe38a;color:#6b4d00}
+.score .band.red{background:#ffc2c2;color:#8a1414}
+.score .bandlabel{font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.chiprow{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:4px 0 10px}
+.chiprow:empty{display:none}
+.wchip{padding:4px 10px;border-radius:999px;font-size:14px;font-weight:700;border:1px solid transparent}
+.wchip.green{background:#d8f6e6;border-color:#8dd9b2;color:#0d5c36}
+.wchip.yellow{background:#fff0b8;border-color:#e9cf70;color:#6b4d00}
+.wchip.red{background:#ffe0e0;border-color:#eeaaaa;color:#8a1414}
+.card.step-say .mic{background:#ef8a1f;box-shadow:0 4px 14px rgba(239,138,31,.35)}
+.card.step-sound .mic:disabled{background:#c9b7a4}

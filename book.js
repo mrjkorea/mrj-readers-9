@@ -2,13 +2,16 @@
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
-  var B = null, S = null, REC = { books: {} };
+  var B = null, REC = { books: {} };
   var steps = [], step = 0, pi = 0;
   var audio = null, audGen = 0, raf = 0;
-  var readTimer = null, readLeft = 0;
+  var readGateUpdate = null;
   var qi = 0, answers = [], qLocked = true;
   var sayLines = [], si = 0, sayScores = {}, rec = null, chunks = [];
   var KEY = 'rdr:' + (window.BOOK_ID || '') + ':';
+  var EARLY_READ_LEVELS = ['aa', 'A', 'B', 'C', 'D', 'E'];
+  var PRONOUNCE_SRC = 'https://mrjkorea.github.io/mrj-decodable-try/pronounce/grade-browser.js?v=dec20-20261016-cm510-hubert';
+  var pronouncePromise = null;
 
   /* ---------- storage ---------- */
   function local() { try { return JSON.parse(localStorage.getItem(KEY + 'p') || '{}'); } catch (e) { return {}; } }
@@ -42,9 +45,14 @@
   /* ---------- helpers ---------- */
   function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
   function asset(p) { return 'assets/' + p; }
+  function clearHighlight() {
+    var ws = document.querySelectorAll('.text .w');
+    for (var k = 0; k < ws.length; k++) ws[k].classList.remove('now');
+  }
   function stopAudio() {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
-    if (audio) { try { audio.pause(); } catch (e) {} audio.onended = null; audio.ontimeupdate = null; audio = null; }
+    if (audio) { try { audio.pause(); } catch (e) {} audio.onended = null; audio.ontimeupdate = null; audio.onloadedmetadata = null; audio.onerror = null; audio = null; }
+    clearHighlight();
   }
   function speak(txt) {
     try {
@@ -72,22 +80,29 @@
 
   /* ---------- word rendering ---------- */
   function tokens(t) { return (t || '').match(/[A-Za-z0-9'’\-]+|[^A-Za-z0-9'’\-\s]+|\s+/g) || []; }
-  function renderText(host, text, page) {
+  function renderText(host, text, page, mode) {
     host.innerHTML = '';
     var toks = tokens(text), wi = 0;
+    var rd = bookState().readWords || {};
     toks.forEach(function (t) {
       if (/^[A-Za-z0-9]/.test(t)) {
         var s = el('span', 'w', t);
-        s.dataset.i = wi++;
-        s.dataset.w = t.replace(/[^A-Za-z'’\-]/g, '');
-        s.addEventListener('click', function (e) {
-          e.stopPropagation();
-          sayWord(s.dataset.w);
-          if (S.read) markReadWord(page, s.dataset.i);
-        });
+        s.dataset.i = wi;
+        s.dataset.w = t.replace(/[^A-Za-z0-9'’\-]/g, '');
+        if (rd[page + ':' + wi]) s.classList.add('hl');
+        if (mode === 'read') {
+          s.addEventListener('click', function (e) {
+            e.stopPropagation();
+            sayWord(s.dataset.w);
+            markReadWord(page, +s.dataset.i);
+            if (readGateUpdate) readGateUpdate();
+          });
+        }
+        wi++;
         host.appendChild(s);
       } else host.appendChild(document.createTextNode(t));
     });
+    return wi;
   }
   function markReadWord(page, i) {
     var st = Object.assign({}, bookState());
@@ -96,6 +111,15 @@
     if (!rd[k]) { rd[k] = 1; setState({ readWords: rd }); }
     var s = $('.text .w[data-i="' + i + '"]');
     if (s) s.classList.add('hl');
+  }
+  function allTapped(page) {
+    var ws = document.querySelectorAll('.text .w');
+    if (!ws.length) return true;
+    var rd = bookState().readWords || {};
+    for (var i = 0; i < ws.length; i++) {
+      if (!rd[page + ':' + i]) return false;
+    }
+    return true;
   }
   function highlight(i) {
     var ws = document.querySelectorAll('.text .w');
@@ -130,16 +154,18 @@
   function buildSteps() {
     steps = ['listen', 'read'];
     if (B.skills && B.skills.song) steps.push('song');
-    steps.push('quiz');
     if (B.skills && B.skills.say) steps.push('say');
+    steps.push('quiz');
   }
+  var STEP_NAMES = { listen: 'Listen', read: 'Read', song: 'Song', say: 'Say it', quiz: 'Quiz' };
   function tabLabel(s) {
-    return { listen: '1 Listen', read: '2 Read', song: '3 Song', quiz: (B.skills && B.skills.song ? '4' : '3') + ' Quiz', say: 'Say it' }[s];
+    return (steps.indexOf(s) + 1) + ' ' + STEP_NAMES[s];
   }
   function paintTabs() {
     var host = $('#tabs'); host.innerHTML = '';
     steps.forEach(function (s) {
-      var b = el('button', s === steps[step] ? 'on' : '', tabLabel(s));
+      var b = el('button', 'tab-' + s + (s === steps[step] ? ' on' : ''), tabLabel(s));
+      b.dataset.step = s;
       var i = steps.indexOf(s);
       if (i > step && !unlockedTo(i)) b.disabled = true;
       b.onclick = function () { go(i); };
@@ -159,35 +185,45 @@
   }
   function st() { return bookState(); }
 
-  function go(i) { step = i; pi = 0; paintTabs(); renderStep(); }
+  function go(i) {
+    stopAudio();
+    step = i; pi = 0; paintTabs(); renderStep();
+  }
 
   /* ---------- listen ---------- */
-  function pageIndex(p) { return p; }
   function renderListen() {
     var pg = B.pages[pi];
-    var c = el('div', 'card');
+    var c = el('div', 'card step-listen');
     c.innerHTML = '<div class="media"><img alt=""></div>' +
       '<div class="h"></div><div class="text"></div>' +
       '<div class="bar"><button class="b" id="prev">◀</button><div class="sp"></div>' +
       '<span class="hint" id="cnt"></span><div class="sp"></div>' +
-      '<button class="b primary" id="next" disabled>Next ▶</button></div>' +
-      '<div class="gate" id="gate">Listen to the whole page, then Next opens.</div>';
+      '<button class="b listen-again" id="again">🔊 Listen again</button>' +
+      '<button class="b primary" id="next" disabled>Next ▶</button></div>';
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
     $('.h', c).textContent = pg.h || '';
     if (!pg.h) $('.h', c).classList.add('hidden');
-    renderText($('.text', c), pg.t, pi);
+    renderText($('.text', c), pg.t, pi, 'listen');
     $('#cnt', c).textContent = (pi + 1) + ' / ' + B.pages.length;
     $('#prev', c).onclick = function () { if (pi > 0) { pi--; renderListen(); } };
     var nb = $('#next', c);
     nb.onclick = function () { if (pi < B.pages.length - 1) { pi++; renderListen(); } else endPages('listen'); };
-    playPageAudio(pi, function () {
+    var played = false;
+    function heard() {
+      played = true;
       nb.disabled = false;
-      $('#gate', c).textContent = '';
       if (pi === B.pages.length - 1) nb.textContent = 'Finish ▶';
-      var heard = Object.assign({}, st().heard || {});
-      heard[pi] = 1; setState({ heard: heard });
-    });
+      var heardMap = Object.assign({}, st().heard || {});
+      heardMap[pi] = 1; setState({ heard: heardMap });
+    }
+    function playNow() {
+      stopAudio();
+      nb.disabled = !played;
+      playPageAudio(pi, heard);
+    }
+    $('#again', c).onclick = playNow;
+    playNow();
   }
   function playPageAudio(p, onend) {
     stopAudio();
@@ -195,73 +231,91 @@
     var a = new Audio(asset('p' + (p + 1) + '.mp3'));
     audio = a;
     var pg = B.pages[p];
-    var timed = pg.w && pg.w.length;
-    a.onended = function () { if (gen !== audGen) return; onend && onend(); };
-    if (timed) {
-      a.ontimeupdate = function () {
-        if (gen !== audGen) return;
-        var t = a.currentTime, i = 0;
+    var ws = document.querySelectorAll('.text .w');
+    var n = ws.length;
+    function apply() {
+      if (gen !== audGen || audio !== a) return;
+      var idx = 0;
+      if (pg.w && pg.w.length) {
+        var t = a.currentTime || 0, i = 0;
         for (var k = 0; k < pg.w.length; k++) { if (t >= pg.w[k][0]) i = k; else break; }
-        highlight(i);
-      };
-    } else {
-      var n = document.querySelectorAll('.text .w').length;
-      var tick = function () {
-        if (gen !== audGen || !audio) return;
-        var d = a.duration || 1;
-        highlight(Math.min(n - 1, Math.floor((a.currentTime / d) * n)));
-        if (!a.paused && !a.ended) raf = requestAnimationFrame(tick);
-      };
-      a.onloadedmetadata = function () { raf = requestAnimationFrame(tick); };
+        idx = i;
+      } else if (n) {
+        var d = a.duration;
+        if (d && isFinite(d) && d > 0) {
+          idx = Math.min(n - 1, Math.max(0, Math.floor(((a.currentTime || 0) / d) * n)));
+        }
+      }
+      highlight(idx);
     }
-    a.play().catch(function () { onend && onend(); });
+    function tick() {
+      if (gen !== audGen || audio !== a) return;
+      apply();
+      if (!a.paused && !a.ended) raf = requestAnimationFrame(tick);
+    }
+    a.ontimeupdate = apply;
+    a.onloadedmetadata = apply;
+    a.onended = function () {
+      if (gen !== audGen) return;
+      clearHighlight();
+      onend && onend();
+    };
+    apply();
+    raf = requestAnimationFrame(tick);
+    var pr = a.play();
+    if (pr && pr.catch) pr.catch(function () {
+      if (gen !== audGen) return;
+      clearHighlight();
+      onend && onend();
+    });
   }
 
   /* ---------- read ---------- */
+  function earlyReadGate() { return EARLY_READ_LEVELS.indexOf(B.level) > -1; }
   function renderRead() {
     var pg = B.pages[pi];
-    var c = el('div', 'card');
+    var gateOn = earlyReadGate();
+    var c = el('div', 'card step-read');
     c.innerHTML = '<div class="media"><img alt=""></div>' +
       '<div class="h"></div><div class="text"></div>' +
       '<div class="bar"><button class="b" id="prev">◀</button><div class="sp"></div>' +
       '<span class="hint" id="cnt"></span><div class="sp"></div>' +
-      '<button class="b primary" id="next" disabled>Next ▶</button></div>' +
-      '<div class="gate" id="gate"></div>';
+      '<button class="b primary" id="next">Next ▶</button></div>' +
+      (gateOn ? '<div class="gate" id="gate">Tap every word.</div>' : '');
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
     addClip($('.media', c), pi + 1);
     $('.h', c).textContent = pg.h || '';
     if (!pg.h) $('.h', c).classList.add('hidden');
-    renderText($('.text', c), pg.t, pi);
+    renderText($('.text', c), pg.t, pi, 'read');
     $('#cnt', c).textContent = (pi + 1) + ' / ' + B.pages.length;
     $('#prev', c).onclick = function () { if (pi > 0) { pi--; renderRead(); } };
     var nb = $('#next', c), gate = $('#gate', c);
+    if (pi === B.pages.length - 1) nb.textContent = 'Finish ▶';
     nb.onclick = function () { if (pi < B.pages.length - 1) { pi++; renderRead(); } else endPages('read'); };
-    var need = Math.min(12, Math.max(5, Math.round((pg.t || '').split(/\s+/).length / 4)));
-    readLeft = need;
-    if (readTimer) clearInterval(readTimer);
-    gate.textContent = 'Look at the page for ' + readLeft + ' more second' + (readLeft > 1 ? 's' : '') + '.';
-    readTimer = setInterval(function () {
-      readLeft--;
-      if (readLeft <= 0) {
-        clearInterval(readTimer); readTimer = null;
-        gate.textContent = ''; nb.disabled = false;
-        if (pi === B.pages.length - 1) nb.textContent = 'Finish ▶';
-      } else gate.textContent = 'Look at the page for ' + readLeft + ' more second' + (readLeft > 1 ? 's' : '') + '.';
-    }, 1000);
+    if (gateOn) {
+      readGateUpdate = function () {
+        var done = allTapped(pi);
+        nb.disabled = !done;
+        if (gate) gate.textContent = done ? 'All words tapped!' : 'Tap every word.';
+      };
+      readGateUpdate();
+    } else {
+      readGateUpdate = null;
+      nb.disabled = false;
+    }
   }
 
   /* ---------- song ---------- */
   function renderSong() {
     var pg = B.pages[pi];
-    var c = el('div', 'card');
+    var c = el('div', 'card step-song');
     c.innerHTML = '<div class="media"><img alt=""></div><div class="text"></div>' +
-      '<div class="bar"><button class="b" id="play">▶ Sing it again</button><div class="sp"></div>' +
-      '<button class="b primary" id="next">Next ▶</button></div>' +
-      '<div class="gate">Singing is optional. Tap Next when you like.</div>';
+      '<div class="bar"><button class="b" id="play">🔊 Sing it again</button><div class="sp"></div>' +
+      '<button class="b primary" id="next">Next ▶</button></div>';
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
-    renderText($('.text', c), pg.t, pi);
+    renderText($('.text', c), pg.t, pi, 'song');
     var play = function () {
       stopAudio();
       var a = new Audio(asset('p' + (pi + 1) + '-song.mp3')); audio = a;
@@ -272,11 +326,132 @@
     play();
   }
 
-  /* ---------- quiz ---------- */
+  /* ---------- say it (levels aa to E) ---------- */
+  function renderSay() {
+    if (!sayLines.length) sayLines = B.pages.map(function (p) { return p.t; }).filter(function (t) { return (t || '').trim(); });
+    if (si >= sayLines.length) return finishSay();
+    var line = sayLines[si];
+    var c = el('div', 'card step-say');
+    c.innerHTML = '<div class="hint">Say it · ' + (si + 1) + ' of ' + sayLines.length + '</div>' +
+      '<div class="sayline"></div>' +
+      '<button class="mic" id="mic">🎙️</button>' +
+      '<div class="score" id="sc"></div>' +
+      '<div class="chiprow" id="chips"></div>' +
+      '<div class="center"><button class="b" id="again">🔊 Hear it</button> ' +
+      '<button class="b" id="skip">Skip</button></div>' +
+      '<div class="bar" style="padding:14px 0 0"><div class="sp"></div>' +
+      '<button class="b primary" id="next" disabled>Next ▶</button></div>';
+    $('#stage').innerHTML = ''; $('#stage').appendChild(c);
+    $('.sayline', c).textContent = line;
+    $('#again', c).onclick = function () { stopAudio(); var a = new Audio(asset('p' + (si + 1) + '.mp3')); audio = a; a.play().catch(function () {}); };
+    $('#skip', c).onclick = function () { $('#next', c).disabled = false; $('#next', c).textContent = 'Next ▶'; };
+    $('#next', c).onclick = function () { si++; renderSay(); };
+    $('#mic', c).onclick = function () { record(line, c); };
+    if (sayScores[si] != null) { $('#sc', c).textContent = sayScores[si] + '%'; $('#next', c).disabled = false; }
+  }
+  function record(line, c) {
+    var mic = $('#mic', c), sc = $('#sc', c);
+    stopAudio();
+    mic.disabled = true; sc.textContent = 'Listening…';
+    $('#chips', c).innerHTML = '';
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+      .then(function (stream) {
+        chunks = [];
+        rec = new MediaRecorder(stream);
+        rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+        rec.onstop = function () {
+          stream.getTracks().forEach(function (t) { t.stop(); });
+          var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+          grade(blob, line, c);
+        };
+        rec.start();
+        sc.textContent = 'Speak now…';
+        setTimeout(function () { if (rec && rec.state === 'recording') rec.stop(); }, 7000);
+      })
+      .catch(function () { sc.textContent = 'Mic blocked. Allow the microphone, then tap again.'; mic.disabled = false; });
+  }
+  function loadPronounceEngine() {
+    if (window.MRJPronounce) return Promise.resolve(window.MRJPronounce);
+    if (!pronouncePromise) {
+      pronouncePromise = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = PRONOUNCE_SRC;
+        s.onload = function () {
+          if (window.MRJPronounce) resolve(window.MRJPronounce);
+          else { pronouncePromise = null; reject(new Error('engine missing')); }
+        };
+        s.onerror = function () { pronouncePromise = null; reject(new Error('engine failed')); };
+        document.head.appendChild(s);
+      });
+    }
+    return pronouncePromise;
+  }
+  function grade(blob, line, c) {
+    var sc = $('#sc', c), mic = $('#mic', c), nb = $('#next', c);
+    sc.textContent = 'Checking…';
+    loadPronounceEngine().then(function (P) {
+      P.setBase('https://mrjkorea.github.io/pronounce/');
+      return P.load().then(function () { return P.grade(blob, line); });
+    }).then(function (j) {
+      mic.disabled = false;
+      if (!j || !j.overall) { sc.textContent = 'Try again.'; return; }
+      if (j.meta && String(j.meta.scoring_mode || '').startsWith('stub')) {
+        sc.textContent = 'Scoring engine did not load. Tap the mic and try again.'; return;
+      }
+      if (j.doorFail) {
+        sc.textContent = j.reason || 'Say the sentence again, a little louder.'; return;
+      }
+      var s = Math.round(100 * (j.overall.score || 0));
+      var band = j.overall.band || (s >= 75 ? 'green' : (s >= 50 ? 'yellow' : 'red'));
+      sayScores[si] = s;
+      sc.innerHTML = '<span class="band ' + band + '">' + s + '%</span> <span class="bandlabel">' + band + '</span>';
+      var chips = $('#chips', c);
+      if (chips && j.words && j.words.length) {
+        chips.innerHTML = '';
+        j.words.forEach(function (w) {
+          var pct = Math.round(100 * (Number(w.score) || 0));
+          var b = w.band || (pct >= 75 ? 'green' : (pct >= 50 ? 'yellow' : 'red'));
+          var ch = el('span', 'wchip ' + b, w.word);
+          chips.appendChild(ch);
+        });
+      }
+      var ss = Object.assign({}, st().sayScores || {}); ss[si] = s; setState({ sayScores: ss });
+      scorePost('say-' + (si + 1), s, 100);
+      if (nb) { nb.disabled = false; }
+      if (si === sayLines.length - 1 && nb) nb.textContent = 'Finish ▶';
+    }).catch(function (e) {
+      mic.disabled = false;
+      sc.textContent = 'Could not check. Tap the mic and try again.';
+    });
+  }
+  function finishSay() {
+    setState({ sayDone: true });
+    var c = el('div', 'card finish step-say');
+    c.innerHTML = '<h2>Great speaking</h2><p class="hint">You finished the speaking part.</p>';
+    var h = el('button', 'b primary', 'Start Quiz ▶');
+    h.style.cssText = 'margin-top:16px;width:100%';
+    h.onclick = function () {
+      var i = steps.indexOf('quiz');
+      if (i > -1) { go(i); }
+      else { setState({ done: true }); location.href = '../../index.html'; }
+    };
+    c.appendChild(h);
+    $('#stage').innerHTML = ''; $('#stage').appendChild(c);
+  }
+
+  /* ---------- quiz (always the last step) ---------- */
+  function playQuizAudio(q) {
+    stopAudio();
+    var a = new Audio(asset('q' + (qi + 1) + '.mp3')); audio = a;
+    var fell = false;
+    function fallback() { if (fell) return; fell = true; audio = null; speak(q.q); }
+    a.onerror = fallback;
+    a.play().catch(fallback);
+  }
   function renderQuiz() {
     if (qi >= B.quiz.length) return finishQuiz();
     var q = B.quiz[qi];
-    var c = el('div', 'card quiz');
+    var c = el('div', 'card quiz step-quiz');
     c.innerHTML = '<h2>Quiz · ' + (qi + 1) + ' of ' + B.quiz.length + '</h2><p class="q"></p><div id="opts"></div>' +
       '<div class="bar" style="padding:12px 0 0"><button class="b" id="hear">🔊 Hear it</button><div class="sp"></div>' +
       '<button class="b primary" id="next" disabled>Next ▶</button></div>';
@@ -294,99 +469,20 @@
       opts.appendChild(b);
     });
     $('#next', c).disabled = answers[qi] == null;
-    $('#next', c).onclick = function () { qi++; renderQuiz(); };
-    $('#hear', c).onclick = function () {
-      stopAudio();
-      var a = new Audio(asset('q' + (qi + 1) + '.mp3')); audio = a;
-      a.play().catch(function () { speak(q.q); });
-    };
+    $('#next', c).onclick = function () { stopAudio(); qi++; renderQuiz(); };
+    $('#hear', c).onclick = function () { playQuizAudio(q); };
     if (qLocked) { qLocked = false; }
+    playQuizAudio(q);
   }
   function finishQuiz() {
+    stopAudio();
     var right = 0;
     B.quiz.forEach(function (q, i) { if (answers[i] === q.answer) right++; });
-    setState({ quiz: { right: right, total: B.quiz.length }, doneQuiz: true });
+    setState({ quiz: { right: right, total: B.quiz.length }, doneQuiz: true, done: true });
     scorePost('quiz', right, B.quiz.length);
-    var c = el('div', 'card finish');
+    var c = el('div', 'card finish step-quiz');
     var pct = Math.round(100 * right / B.quiz.length);
     c.innerHTML = '<h2>' + right + ' out of ' + B.quiz.length + '</h2><p class="hint">' + pct + '% correct</p>';
-    if (steps.indexOf('say') > -1 && !st().sayDone) {
-      var b = el('button', 'b primary', 'Practise speaking ▶');
-      b.style.cssText = 'margin-top:16px;width:100%';
-      b.onclick = function () { var i = steps.indexOf('say'); step = i; si = 0; paintTabs(); renderSay(); };
-      c.appendChild(b);
-    } else {
-      var h = el('button', 'b', 'Back to the shelf');
-      h.style.cssText = 'margin-top:16px;width:100%';
-      h.onclick = function () { location.href = '../../index.html'; };
-      c.appendChild(h);
-      setState({ done: true });
-    }
-    $('#stage').innerHTML = ''; $('#stage').appendChild(c);
-  }
-
-  /* ---------- say it (levels aa to E) ---------- */
-  function renderSay() {
-    if (!sayLines.length) sayLines = B.pages.map(function (p) { return p.t; }).filter(function (t) { return (t || '').trim(); });
-    if (si >= sayLines.length) return finishSay();
-    var line = sayLines[si];
-    var c = el('div', 'card say');
-    c.innerHTML = '<div class="hint">Say it · ' + (si + 1) + ' of ' + sayLines.length + '</div>' +
-      '<div class="sayline"></div>' +
-      '<button class="mic" id="mic">🎙️</button>' +
-      '<div class="score" id="sc"></div>' +
-      '<div class="center"><button class="b" id="again">🔊 Hear it</button> ' +
-      '<button class="b" id="skip">Skip</button></div>' +
-      '<div class="bar" style="padding:14px 0 0"><div class="sp"></div>' +
-      '<button class="b primary" id="next" disabled>Next ▶</button></div>';
-    $('#stage').innerHTML = ''; $('#stage').appendChild(c);
-    $('.sayline', c).textContent = line;
-    $('#again', c).onclick = function () { stopAudio(); var a = new Audio(asset('p' + (si + 1) + '.mp3')); audio = a; a.play().catch(function () {}); };
-    $('#skip', c).onclick = function () { $('#next', c).disabled = false; $('#next', c).textContent = 'Next ▶'; };
-    $('#next', c).onclick = function () { si++; renderSay(); };
-    $('#mic', c).onclick = function () { record(line, c); };
-    if (sayScores[si] != null) { $('#sc', c).textContent = sayScores[si] + '%'; $('#next', c).disabled = false; }
-  }
-  function record(line, c) {
-    var mic = $('#mic', c), sc = $('#sc', c);
-    mic.disabled = true; sc.textContent = 'Listening…';
-    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
-      .then(function (stream) {
-        chunks = [];
-        rec = new MediaRecorder(stream);
-        rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
-        rec.onstop = function () {
-          stream.getTracks().forEach(function (t) { t.stop(); });
-          var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-          grade(blob, line, c);
-        };
-        rec.start();
-        sc.textContent = 'Speak now…';
-        setTimeout(function () { if (rec && rec.state === 'recording') rec.stop(); }, 7000);
-      })
-      .catch(function () { sc.textContent = 'Mic blocked. Allow the microphone, then tap again.'; mic.disabled = false; });
-  }
-  function grade(blob, line, c) {
-    var sc = $('#sc', c), mic = $('#mic', c), nb = $('#next', c);
-    sc.textContent = 'Checking…';
-    if (!window.MRJPronounce) { sc.textContent = 'Scoring engine missing.'; mic.disabled = false; return; }
-    MRJPronounce.setBase('https://mrjkorea.github.io/pronounce/');
-    MRJPronounce.load().then(function () { return MRJPronounce.grade(blob, line); })
-      .then(function (j) {
-        mic.disabled = false;
-        if (!j || !j.overall) { sc.textContent = 'Try again.'; return; }
-        var s = Math.round(100 * (j.overall.score || 0));
-        sayScores[si] = s; $('#sc', c).textContent = s + '% · ' + (j.overall.band || '');
-        var ss = Object.assign({}, st().sayScores || {}); ss[si] = s; setState({ sayScores: ss });
-        scorePost('say-' + (si + 1), s, 100);
-        if (nb) { nb.disabled = false; }
-      })
-      .catch(function () { sc.textContent = 'Could not check. Tap again.'; mic.disabled = false; });
-  }
-  function finishSay() {
-    setState({ sayDone: true, done: true });
-    var c = el('div', 'card finish');
-    c.innerHTML = '<h2>Great speaking</h2><p class="hint">You finished the whole book.</p>';
     var h = el('button', 'b primary', 'Back to the shelf');
     h.style.cssText = 'margin-top:16px;width:100%';
     h.onclick = function () { location.href = '../../index.html'; };
@@ -405,22 +501,26 @@
 
   function renderStep() {
     var s = steps[step];
+    document.body.dataset.step = s;
     if (s === 'listen') return renderListen();
     if (s === 'read') return renderRead();
     if (s === 'song') return renderSong();
-    if (s === 'quiz') return renderQuiz();
     if (s === 'say') return renderSay();
+    if (s === 'quiz') return renderQuiz();
   }
 
   /* ---------- how to ---------- */
   function howTo() {
+    var desc = {
+      listen: '<b>Listen.</b> Listen to each page. Tap Listen again as often as you like.',
+      read: earlyReadGate() ? '<b>Read.</b> Tap every word to hear it and mark it as read.' : '<b>Read.</b> Tap a word to hear it and mark it as read.',
+      song: '<b>Song.</b> Sing along if you want. It is optional.',
+      say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
+      quiz: '<b>Quiz.</b> Answer every question. You see your score at the end.'
+    };
+    var items = steps.map(function (s) { return '<li>' + desc[s] + '</li>'; }).join('');
     var d = el('div', 'sheet');
-    d.innerHTML = '<div class="in"><h2>How this book works</h2><ol>' +
-      '<li><b>Listen.</b> Listen to each page. Next opens when the page has been read to you.</li>' +
-      '<li><b>Read.</b> Look at the page. Tap any word to hear it.</li>' +
-      (B.skills && B.skills.song ? '<li><b>Song.</b> Sing along if you want. It is optional.</li>' : '') +
-      '<li><b>Quiz.</b> Answer every question. You see your score at the end.</li>' +
-      (B.skills && B.skills.say ? '<li><b>Say it.</b> Record the page and get a score. You can skip.</li>' : '') +
+    d.innerHTML = '<div class="in"><h2>How this book works</h2><ol>' + items +
       '</ol><button class="x">Got it</button></div>';
     document.body.appendChild(d);
     $('.x', d).onclick = function () { d.remove(); };
@@ -440,11 +540,11 @@
       $('.bcover img').src = asset('cover.jpg');
       $('.bcover .chip').textContent = 'Level ' + B.level;
       $('.bcover h1').textContent = B.title;
-      $('.bcover p').textContent = B.pages.length + ' pages · ' + steps.map(function (s) { return { listen: 'listen', read: 'read', song: 'sing', quiz: 'quiz', say: 'speak' }[s]; }).join(', ');
+      $('.bcover p').textContent = B.pages.length + ' pages · ' + steps.map(function (s) { return { listen: 'listen', read: 'read', song: 'sing', say: 'speak', quiz: 'quiz' }[s]; }).join(', ');
       $('.back').onclick = function () { location.href = '../../index.html'; };
       $('#open').onclick = function () { $('#cover').classList.add('hidden'); $('#main').classList.remove('hidden'); go(0); };
       $('#help').onclick = howTo;
-      local(); local();
+      local();
       cloudLoad().then(function () {
         var l = local();
         REC.books = Object.assign({}, (REC.books || {}), (l.books || {}));
