@@ -6,44 +6,115 @@
   var steps = [], step = 0, pi = 0;
   var audio = null, audGen = 0, raf = 0;
   var readGateUpdate = null;
-  var qi = 0, answers = [], qLocked = true;
+  var qi = 0, answers = [], quizActive = false;
   var sayLines = [], si = 0, sayScores = {}, rec = null, chunks = [];
   var KEY = 'rdr:' + (window.BOOK_ID || '') + ':';
   var EARLY_READ_LEVELS = ['aa', 'A', 'B', 'C', 'D', 'E'];
   var PRONOUNCE_SRC = 'https://mrjkorea.github.io/mrj-decodable-try/pronounce/grade-browser.js?v=dec20-20261016-cm510-hubert';
   var pronouncePromise = null;
+  var cloudReady = false, cloudQueued = false, cloudStarted = false;
 
-  /* ---------- storage ---------- */
+  /* ---------- storage and the one MRJ sign-in score book ---------- */
   function local() { try { return JSON.parse(localStorage.getItem(KEY + 'p') || '{}'); } catch (e) { return {}; } }
   function saveLocal(o) { try { localStorage.setItem(KEY + 'p', JSON.stringify(o)); } catch (e) {} }
-  function cloudLoad() {
-    if (!window.MRJ_AUTH || !MRJ_AUTH.loadPack) return Promise.resolve(null);
-    return MRJ_AUTH.loadPack('readers').then(function (r) {
-      if (!r || !r.ok || !r.progress_json) return null;
-      try { var j = JSON.parse(r.progress_json); if (j && j.books) { REC = j; } return j; } catch (e) { return null; }
-    }).catch(function () { return null; });
+  function signedStudent() {
+    try { return window.MRJ_AUTH && MRJ_AUTH.student ? String(MRJ_AUTH.student() || '').trim() : ''; } catch (e) { return ''; }
+  }
+  function mergeBooks(a, b) {
+    a = a || {}; b = b || {};
+    var out = Object.assign({}, b);
+    Object.keys(a).forEach(function (k) {
+      if (!out[k] || (a[k] && (a[k].seen || 0) > (out[k].seen || 0))) out[k] = a[k];
+    });
+    return out;
+  }
+  var lastAuthStudent = '';
+  function authTick() {
+    var s = signedStudent();
+    if (!s || s === lastAuthStudent) return;
+    lastAuthStudent = s;
+    cloudStarted = false;
+    cloudReady = false;
+    loadCloudProgress();
+  }
+  function loadCloudProgress(done) {
+    if (cloudStarted) { if (done) done(); return; }
+    cloudStarted = true;
+    function finish() { if (done) done(); }
+    function run() {
+      if (!window.MRJ_AUTH || typeof MRJ_AUTH.loadPack !== 'function') { cloudReady = true; return finish(); }
+      MRJ_AUTH.loadPack('readers').then(function (r) {
+        if (r && r.ok && r.progress_json) {
+          try {
+            var cj = JSON.parse(r.progress_json);
+            if (cj && cj.books) {
+              var l = local();
+              REC = Object.assign({}, cj, { books: mergeBooks(l.books || {}, cj.books || {}) });
+              saveLocal(REC);
+            }
+          } catch (e) {}
+        }
+        cloudReady = true;
+        if (cloudQueued) { cloudQueued = false; cloudPush(); }
+        finish();
+      }).catch(function () { cloudReady = true; finish(); });
+    }
+    if (window.MRJ_AUTH && signedStudent()) return run();
+    var fired = false;
+    function onReady() {
+      if (fired) return; fired = true;
+      document.removeEventListener('mrj-auth-ready', onReady);
+      run();
+    }
+    document.addEventListener('mrj-auth-ready', onReady);
+    setTimeout(function () {
+      if (!fired) { fired = true; document.removeEventListener('mrj-auth-ready', onReady); run(); }
+    }, 1400);
   }
   function cloudPush() {
-    if (!window.MRJ_AUTH || !MRJ_AUTH.savePack) return;
-    try { MRJ_AUTH.savePack('readers', JSON.stringify(REC)).catch(function () {}); } catch (e) {}
+    if (!window.MRJ_AUTH || typeof MRJ_AUTH.savePack !== 'function') return;
+    if (!cloudReady) { cloudQueued = true; return; }
+    try {
+      var p = MRJ_AUTH.savePack('readers', JSON.stringify(REC));
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
   }
   function bookState() { return (REC.books && REC.books[B.id]) || {}; }
+  function rawBookState() { return (REC.books && REC.books[B.id]) || {}; }
   function setState(patch) {
     REC.books = REC.books || {};
-    var b = REC.books[B.id] = Object.assign({}, REC.books[B.id] || {}, patch, { seen: Date.now() });
+    REC.books[B.id] = Object.assign({}, REC.books[B.id] || {}, patch, { seen: Date.now() });
     saveLocal(REC); cloudPush();
-    return b;
+    return REC.books[B.id];
   }
-  function scorePost(item, right, total) {
-    try {
-      if (window.MRJ_SCORES && MRJ_SCORES.post) {
-        MRJ_SCORES.post({ program: 'readers', book: B.id, level: B.level, item: item, right: right, total: total });
-      }
-    } catch (e) {}
+  function scorePost(item, right, total, extra) {
+    if (!B) return;
+    if (!window.MRJ_SCORES || typeof MRJ_SCORES.post !== 'function') return;
+    extra = extra || {};
+    var meta = Object.assign({
+      book_id: B.id, book_key: B.id, level: B.level, title: B.title || ''
+    }, extra.metadata || {});
+    var opts = {
+      student: signedStudent(),
+      program: 'readers',
+      appName: 'MRJ Leveled Readers',
+      source: 'readers',
+      bookTitle: B.title || B.id,
+      itemId: B.id + ':' + item,
+      itemType: extra.itemType || 'section',
+      completed: extra.completed !== false,
+      scoreValue: Number(right),
+      scoreMax: Number(total),
+      metadata: meta
+    };
+    if (extra.attemptIndex) opts.attemptIndex = Number(extra.attemptIndex);
+    if (extra.durationSeconds != null) opts.durationSeconds = Number(extra.durationSeconds);
+    try { MRJ_SCORES.post(opts); } catch (e) {}
   }
 
   /* ---------- helpers ---------- */
   function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function asset(p) { return 'assets/' + p; }
   function clearHighlight() {
     var ws = document.querySelectorAll('.text .w');
@@ -78,10 +149,12 @@
     a.play().catch(function () { audio = null; speak(txt); });
   }
 
-  /* ---------- word rendering ---------- */
+  /* ---------- word rendering and dynamic text size ---------- */
   function tokens(t) { return (t || '').match(/[A-Za-z0-9'’\-]+|[^A-Za-z0-9'’\-\s]+|\s+/g) || []; }
   function renderText(host, text, page, mode) {
     host.innerHTML = '';
+    var tin = el('div', 'tin');
+    host.appendChild(tin);
     var toks = tokens(text), wi = 0;
     var rd = bookState().readWords || {};
     toks.forEach(function (t) {
@@ -99,10 +172,31 @@
           });
         }
         wi++;
-        host.appendChild(s);
-      } else host.appendChild(document.createTextNode(t));
+        tin.appendChild(s);
+      } else tin.appendChild(document.createTextNode(t));
     });
     return wi;
+  }
+  /* Largest text size that still fits the text box on this page. */
+  function fitText(host) {
+    if (!host) return;
+    var tin = host.querySelector('.tin');
+    if (!tin) return;
+    var avail = Math.max(60, host.clientHeight - 20);
+    var max = window.innerWidth < 600 ? 42 : 58;
+    var min = 15;
+    var lo = min, hi = max, best = min;
+    function fits(sz) {
+      host.style.fontSize = sz + 'px';
+      return tin.getBoundingClientRect().height <= avail;
+    }
+    host.style.overflowY = 'hidden';
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (fits(mid)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    host.style.fontSize = best + 'px';
+    if (!fits(best)) host.style.overflowY = 'auto';
   }
   function markReadWord(page, i) {
     var st = Object.assign({}, bookState());
@@ -187,7 +281,9 @@
 
   function go(i) {
     stopAudio();
-    step = i; pi = 0; paintTabs(); renderStep();
+    step = i; pi = 0; paintTabs();
+    if (steps[step] === 'quiz') return enterQuizStep();
+    renderStep();
   }
 
   /* ---------- listen ---------- */
@@ -205,6 +301,7 @@
     $('.h', c).textContent = pg.h || '';
     if (!pg.h) $('.h', c).classList.add('hidden');
     renderText($('.text', c), pg.t, pi, 'listen');
+    fitText($('.text', c));
     $('#cnt', c).textContent = (pi + 1) + ' / ' + B.pages.length;
     $('#prev', c).onclick = function () { if (pi > 0) { pi--; renderListen(); } };
     var nb = $('#next', c);
@@ -288,6 +385,7 @@
     $('.h', c).textContent = pg.h || '';
     if (!pg.h) $('.h', c).classList.add('hidden');
     renderText($('.text', c), pg.t, pi, 'read');
+    fitText($('.text', c));
     $('#cnt', c).textContent = (pi + 1) + ' / ' + B.pages.length;
     $('#prev', c).onclick = function () { if (pi > 0) { pi--; renderRead(); } };
     var nb = $('#next', c), gate = $('#gate', c);
@@ -316,6 +414,7 @@
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
     renderText($('.text', c), pg.t, pi, 'song');
+    fitText($('.text', c));
     var play = function () {
       stopAudio();
       var a = new Audio(asset('p' + (pi + 1) + '-song.mp3')); audio = a;
@@ -348,25 +447,58 @@
     $('#next', c).onclick = function () { si++; renderSay(); };
     $('#mic', c).onclick = function () { record(line, c); };
     if (sayScores[si] != null) { $('#sc', c).textContent = sayScores[si] + '%'; $('#next', c).disabled = false; }
+    preloadPronounce();
   }
   function record(line, c) {
     var mic = $('#mic', c), sc = $('#sc', c);
     stopAudio();
-    mic.disabled = true; sc.textContent = 'Listening…';
+    mic.disabled = true; sc.textContent = 'Listening… speak now';
     $('#chips', c).innerHTML = '';
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
       .then(function (stream) {
         chunks = [];
+        var stopped = false, watch = null, actx = null;
         rec = new MediaRecorder(stream);
+        function cleanup() {
+          if (watch) { clearInterval(watch); watch = null; }
+          try { if (actx && actx.close) actx.close(); } catch (e) {}
+          actx = null;
+          try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        }
+        function finish() {
+          if (stopped) return; stopped = true;
+          try { if (rec && rec.state !== 'inactive') rec.stop(); else cleanup(); } catch (e) { cleanup(); }
+        }
         rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
         rec.onstop = function () {
-          stream.getTracks().forEach(function (t) { t.stop(); });
+          cleanup();
           var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
           grade(blob, line, c);
         };
         rec.start();
         sc.textContent = 'Speak now…';
-        setTimeout(function () { if (rec && rec.state === 'recording') rec.stop(); }, 7000);
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            actx = new AC();
+            if (actx.state === 'suspended' && actx.resume) actx.resume();
+            var src = actx.createMediaStreamSource(stream);
+            var an = actx.createAnalyser(); an.fftSize = 512;
+            var silent = actx.createGain(); silent.gain.value = 0;
+            src.connect(an); an.connect(silent); silent.connect(actx.destination);
+            var data = new Uint8Array(an.fftSize);
+            var quiet = 0, heard = false;
+            watch = setInterval(function () {
+              an.getByteTimeDomainData(data);
+              var sum = 0;
+              for (var i = 0; i < data.length; i++) { var v = (data[i] - 128) / 128; sum += v * v; }
+              var rms = Math.sqrt(sum / data.length);
+              if (rms > 0.04) { heard = true; quiet = 0; sc.textContent = 'Hearing you…'; }
+              else if (heard) { quiet++; if (quiet > 8) finish(); }
+            }, 120);
+          }
+        } catch (e) {}
+        setTimeout(function () { finish(); }, 7000);
       })
       .catch(function () { sc.textContent = 'Mic blocked. Allow the microphone, then tap again.'; mic.disabled = false; });
   }
@@ -386,9 +518,16 @@
     }
     return pronouncePromise;
   }
+  function preloadPronounce() {
+    if (window.MRJPronounce && window.MRJPronounce.load) {
+      try { var p = window.MRJPronounce.load(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+      return;
+    }
+    loadPronounceEngine().then(function (P) { return P.load(); }).catch(function () {});
+  }
   function grade(blob, line, c) {
     var sc = $('#sc', c), mic = $('#mic', c), nb = $('#next', c);
-    sc.textContent = 'Checking…';
+    sc.textContent = 'Checking your speaking…';
     loadPronounceEngine().then(function (P) {
       P.setBase('https://mrjkorea.github.io/pronounce/');
       return P.load().then(function () { return P.grade(blob, line); });
@@ -410,13 +549,22 @@
         chips.innerHTML = '';
         j.words.forEach(function (w) {
           var pct = Math.round(100 * (Number(w.score) || 0));
-          var b = w.band || (pct >= 75 ? 'green' : (pct >= 50 ? 'yellow' : 'red'));
-          var ch = el('span', 'wchip ' + b, w.word);
+          var wb = w.band || (pct >= 75 ? 'green' : (pct >= 50 ? 'yellow' : 'red'));
+          var ch = el('span', 'wchip ' + wb, w.word);
           chips.appendChild(ch);
         });
       }
-      var ss = Object.assign({}, st().sayScores || {}); ss[si] = s; setState({ sayScores: ss });
-      scorePost('say-' + (si + 1), s, 100);
+      var cur = st();
+      var sa = Object.assign({}, cur.sayAttempts || {});
+      var key = String(si);
+      var attemptNo = (sa[key] || 0) + 1;
+      sa[key] = attemptNo;
+      var ss = Object.assign({}, cur.sayScores || {}); ss[si] = s;
+      setState({ sayScores: ss, sayAttempts: sa });
+      scorePost('say:p' + (si + 1), s, 100, {
+        itemType: 'section', attemptIndex: attemptNo,
+        metadata: { page: si + 1, band: band, text: line }
+      });
       if (nb) { nb.disabled = false; }
       if (si === sayLines.length - 1 && nb) nb.textContent = 'Finish ▶';
     }).catch(function (e) {
@@ -439,7 +587,20 @@
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
   }
 
-  /* ---------- quiz (always the last step) ---------- */
+  /* ---------- quiz (always the last step, up to 3 tries) ---------- */
+  function quizInfo() {
+    var qz = bookState().quiz || {};
+    var ats = Array.isArray(qz.attempts) ? qz.attempts : [];
+    return { qz: qz, attempts: ats };
+  }
+  function enterQuizStep() {
+    document.body.dataset.step = 'quiz';
+    var info = quizInfo();
+    if (quizActive) return renderQuiz();
+    if (info.qz.perfect || info.attempts.length >= 3) return renderQuizResult(info.qz, info.attempts);
+    qi = 0; answers = []; quizActive = true;
+    renderQuiz();
+  }
   function playQuizAudio(q) {
     stopAudio();
     var a = new Audio(asset('q' + (qi + 1) + '.mp3')); audio = a;
@@ -451,8 +612,11 @@
   function renderQuiz() {
     if (qi >= B.quiz.length) return finishQuiz();
     var q = B.quiz[qi];
+    var info = quizInfo();
+    var tryNo = info.attempts.length + 1;
     var c = el('div', 'card quiz step-quiz');
-    c.innerHTML = '<h2>Quiz · ' + (qi + 1) + ' of ' + B.quiz.length + '</h2><p class="q"></p><div id="opts"></div>' +
+    c.innerHTML = '<h2>Quiz · try ' + tryNo + ' of 3 · question ' + (qi + 1) + ' of ' + B.quiz.length + '</h2>' +
+      '<p class="q"></p><div id="opts"></div>' +
       '<div class="bar" style="padding:12px 0 0"><button class="b" id="hear">🔊 Hear it</button><div class="sp"></div>' +
       '<button class="b primary" id="next" disabled>Next ▶</button></div>';
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
@@ -469,25 +633,175 @@
       opts.appendChild(b);
     });
     $('#next', c).disabled = answers[qi] == null;
+    if (qi === B.quiz.length - 1) $('#next', c).textContent = 'Finish ▶';
     $('#next', c).onclick = function () { stopAudio(); qi++; renderQuiz(); };
     $('#hear', c).onclick = function () { playQuizAudio(q); };
-    if (qLocked) { qLocked = false; }
     playQuizAudio(q);
   }
   function finishQuiz() {
     stopAudio();
-    var right = 0;
-    B.quiz.forEach(function (q, i) { if (answers[i] === q.answer) right++; });
-    setState({ quiz: { right: right, total: B.quiz.length }, doneQuiz: true, done: true });
-    scorePost('quiz', right, B.quiz.length);
-    var c = el('div', 'card finish step-quiz');
-    var pct = Math.round(100 * right / B.quiz.length);
-    c.innerHTML = '<h2>' + right + ' out of ' + B.quiz.length + '</h2><p class="hint">' + pct + '% correct</p>';
-    var h = el('button', 'b primary', 'Back to the shelf');
-    h.style.cssText = 'margin-top:16px;width:100%';
-    h.onclick = function () { location.href = '../../index.html'; };
-    c.appendChild(h);
+    quizActive = false;
+    var info = quizInfo();
+    var attempts = info.attempts.slice();
+    var right = 0, wrong = [];
+    B.quiz.forEach(function (q, i) {
+      var correct = (q.answer != null ? q.answer : q.a);
+      if (answers[i] === correct) right++;
+      else wrong.push(i);
+    });
+    var total = B.quiz.length;
+    var n = attempts.length + 1;
+    var attempt = {
+      n: n, right: right, total: total, wrong: wrong,
+      answers: answers.slice(), perfect: right === total, at: Date.now()
+    };
+    attempts.push(attempt);
+    var perfect = right === total;
+    var qz = {
+      attempts: attempts, last: attempt, attemptsCount: attempts.length,
+      best: attempts.reduce(function (m, a) { return Math.max(m, a.right); }, 0),
+      perfect: attempts.some(function (a) { return a.perfect; })
+    };
+    setState({ quiz: qz, done: true, doneQuiz: perfect || attempts.length >= 3 });
+    scorePost('quiz', right, total, {
+      itemType: 'quiz', attemptIndex: n,
+      metadata: {
+        attempt: n, attempts_count: attempts.length, wrong: wrong.length,
+        wrong_questions: wrong.map(function (i) { return i + 1; }), perfect: perfect
+      }
+    });
+    renderQuizResult(qz, attempts);
+  }
+  function attemptsHistory(attempts) {
+    if (!attempts.length) return '';
+    var rows = attempts.map(function (a) {
+      return '<li>Try ' + a.n + ': <b>' + a.right + ' out of ' + a.total + '</b>' +
+        (a.perfect ? ' · Perfect' : ' · ' + a.wrong.length + ' wrong') + '</li>';
+    }).join('');
+    return '<div class="qhistory"><div class="qht">Tries used: ' + attempts.length + ' of 3</div><ul>' + rows + '</ul></div>';
+  }
+  function reviewHtml(attempt, list, markWrong) {
+    var html = '<div class="qreview">';
+    list.forEach(function (i) {
+      var q = B.quiz[i];
+      var chosen = attempt.answers[i];
+      html += '<div class="rq"><div class="rqh">Question ' + (i + 1) + ': ' + esc(q.q) + '</div>';
+      q.o.forEach(function (opt, k) {
+        var isChosen = chosen === k;
+        var isWrong = markWrong && attempt.wrong.indexOf(i) > -1 && isChosen;
+        html += '<div class="rch' + (isChosen ? ' chosen' : '') + (isWrong ? ' wrongone' : '') + '">' +
+          String.fromCharCode(65 + k) + '. ' + esc(opt) +
+          (isChosen ? ' <span class="yourtag">Your choice</span>' : '') + '</div>';
+      });
+      html += '</div>';
+    });
+    return html + '</div>';
+  }
+  function celebrate() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        var actx = new AC();
+        var now = actx.currentTime;
+        var notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+        notes.forEach(function (f, i) {
+          var o = actx.createOscillator(), g = actx.createGain();
+          o.type = i === notes.length - 1 ? 'sine' : 'triangle';
+          o.frequency.value = f;
+          g.gain.setValueAtTime(0.0001, now + i * 0.11);
+          g.gain.exponentialRampToValueAtTime(0.18, now + i * 0.11 + 0.03);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.11 + 0.55);
+          o.connect(g); g.connect(actx.destination);
+          o.start(now + i * 0.11); o.stop(now + i * 0.11 + 0.6);
+        });
+        setTimeout(function () { try { actx.close(); } catch (e) {} }, 2200);
+      }
+    } catch (e) {}
+    try {
+      var cv = document.getElementById('confetti');
+      if (!cv) {
+        cv = document.createElement('canvas'); cv.id = 'confetti';
+        document.body.appendChild(cv);
+      }
+      cv.width = window.innerWidth; cv.height = window.innerHeight;
+      var ctx = cv.getContext('2d');
+      var cols = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93', '#ff9f1c', '#2ec4b6'];
+      var bits = [];
+      for (var i = 0; i < 140; i++) {
+        bits.push({
+          x: Math.random() * cv.width, y: -Math.random() * cv.height * 0.5,
+          w: 6 + Math.random() * 8, h: 8 + Math.random() * 10,
+          vy: 2 + Math.random() * 3.5, vx: -1.5 + Math.random() * 3,
+          rot: Math.random() * 6.28, vr: -0.18 + Math.random() * 0.36,
+          col: cols[i % cols.length], shape: i % 3
+        });
+      }
+      var start = performance.now();
+      function frame(t) {
+        var elapsed = t - start;
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        bits.forEach(function (b) {
+          b.x += b.vx + Math.sin((elapsed + b.y) / 420) * 0.7; b.y += b.vy; b.rot += b.vr;
+          if (b.y > cv.height + 20) { b.y = -20; b.x = Math.random() * cv.width; }
+          ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.rot); ctx.fillStyle = b.col;
+          if (b.shape === 0) ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+          else if (b.shape === 1) { ctx.beginPath(); ctx.arc(0, 0, b.w / 2, 0, 6.28); ctx.fill(); }
+          else { ctx.beginPath(); ctx.moveTo(0, -b.h / 2); ctx.lineTo(b.w / 2, b.h / 2); ctx.lineTo(-b.w / 2, b.h / 2); ctx.closePath(); ctx.fill(); }
+          ctx.restore();
+        });
+        if (elapsed < 5200) requestAnimationFrame(frame);
+        else ctx.clearRect(0, 0, cv.width, cv.height);
+      }
+      requestAnimationFrame(frame);
+    } catch (e) {}
+  }
+  function renderQuizResult(qz, attempts) {
+    quizActive = false;
+    var at = qz.last || attempts[attempts.length - 1];
+    if (!at) { qi = 0; answers = []; quizActive = true; return renderQuiz(); }
+    var wrongN = at.total - at.right;
+    var c = el('div', 'card finish quizresult step-quiz');
+    var html = '';
+    if (at.perfect) {
+      html += '<div class="cup">🎉</div><h2>Perfect! ' + at.right + ' out of ' + at.total + '</h2>' +
+        '<p class="hint">You got every question right.</p>';
+      setTimeout(celebrate, 120);
+    } else {
+      html += '<h2>You got ' + wrongN + ' wrong.</h2>';
+      if (attempts.length === 1) {
+        html += '<p class="hint">Tap the button to see the choices again.</p>' +
+          '<button class="b wrongcount" id="showchoices">' + wrongN + ' wrong · See the choices ▶</button>' +
+          '<div id="choicesbox" class="hidden"></div>';
+      } else {
+        var list = at.wrong.slice();
+        html += '<p class="hint">Here is what you got wrong. The answers are not shown.</p>' +
+          reviewHtml(at, list, true);
+      }
+    }
+    html += attemptsHistory(attempts);
+    if (at.perfect) {
+      html += '<button class="b primary wide" id="backshelf">Back to the shelf</button>';
+    } else if (attempts.length < 3) {
+      html += '<button class="b primary wide" id="retry">Try again · try ' + (attempts.length + 1) + ' of 3 ▶</button>' +
+        '<button class="b wide" id="backshelf" style="margin-top:8px">Back to the shelf</button>';
+    } else {
+      html += '<p class="hint">You have used all 3 tries.</p>' +
+        '<button class="b primary wide" id="backshelf">Back to the shelf</button>';
+    }
+    c.innerHTML = html;
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
+    $('#backshelf', c).onclick = function () { location.href = '../../index.html'; };
+    var rb = $('#retry', c);
+    if (rb) rb.onclick = function () { qi = 0; answers = []; quizActive = true; renderQuiz(); };
+    var sb = $('#showchoices', c);
+    if (sb) sb.onclick = function () {
+      var box = $('#choicesbox', c);
+      if (!box.innerHTML) box.innerHTML = reviewHtml(at, B.quiz.map(function (_, i) { return i; }), false);
+      box.classList.toggle('hidden');
+      sb.textContent = box.classList.contains('hidden')
+        ? (wrongN + ' wrong · See the choices ▶')
+        : (wrongN + ' wrong · Hide the choices ▼');
+    };
   }
 
   function endPages(which) {
@@ -495,7 +809,8 @@
     var patch = {}; patch['done_' + which] = true;
     if (which === 'listen') patch.heardAll = true;
     setState(patch);
-    if (which === 'listen') scorePost('listen', 1, 1);
+    if (which === 'listen') scorePost('listen', 1, 1, { itemType: 'completion', metadata: { pages: B.pages.length } });
+    if (which === 'read') scorePost('read', 1, 1, { itemType: 'completion', metadata: { pages: B.pages.length } });
     if (steps[i + 1]) { step = i + 1; pi = 0; paintTabs(); renderStep(); }
   }
 
@@ -506,7 +821,7 @@
     if (s === 'read') return renderRead();
     if (s === 'song') return renderSong();
     if (s === 'say') return renderSay();
-    if (s === 'quiz') return renderQuiz();
+    if (s === 'quiz') return enterQuizStep();
   }
 
   /* ---------- how to ---------- */
@@ -516,7 +831,7 @@
       read: earlyReadGate() ? '<b>Read.</b> Tap every word to hear it and mark it as read.' : '<b>Read.</b> Tap a word to hear it and mark it as read.',
       song: '<b>Song.</b> Sing along if you want. It is optional.',
       say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
-      quiz: '<b>Quiz.</b> Answer every question. You see your score at the end.'
+      quiz: '<b>Quiz.</b> You get up to 3 tries. A perfect score is a celebration. After a try you only see how many you got wrong, not the answers.'
     };
     var items = steps.map(function (s) { return '<li>' + desc[s] + '</li>'; }).join('');
     var d = el('div', 'sheet');
@@ -542,16 +857,28 @@
       $('.bcover h1').textContent = B.title;
       $('.bcover p').textContent = B.pages.length + ' pages · ' + steps.map(function (s) { return { listen: 'listen', read: 'read', song: 'sing', say: 'speak', quiz: 'quiz' }[s]; }).join(', ');
       $('.back').onclick = function () { location.href = '../../index.html'; };
-      $('#open').onclick = function () { $('#cover').classList.add('hidden'); $('#main').classList.remove('hidden'); go(0); };
+      $('#open').onclick = function () {
+        $('#cover').classList.add('hidden');
+        $('#main').classList.remove('hidden');
+        go(0);
+        setTimeout(preloadPronounce, 400);
+      };
       $('#help').onclick = howTo;
-      local();
-      cloudLoad().then(function () {
+      var l0 = local();
+      REC.books = (l0 && l0.books) || {};
+      lastAuthStudent = signedStudent();
+      loadCloudProgress(function () {
         var l = local();
-        REC.books = Object.assign({}, (REC.books || {}), (l.books || {}));
+        REC.books = mergeBooks(l.books || {}, REC.books || {});
         var b = bookState();
         if (b.done) {
-          $('.bcover p').textContent = 'Finished · quiz ' + (b.quiz ? b.quiz.right + '/' + b.quiz.total : '—');
+          $('.bcover p').textContent = 'Finished · quiz ' + (b.quiz && b.quiz.last ? b.quiz.last.right + '/' + b.quiz.last.total : '—');
         }
+      });
+      setInterval(authTick, 1200);
+      window.addEventListener('resize', function () {
+        var h = document.querySelector('.text');
+        if (h) fitText(h);
       });
     }).catch(function (e) {
       document.body.innerHTML = '<p style="padding:24px;font-family:sans-serif">This book did not load. Check the connection and reload.</p>';
