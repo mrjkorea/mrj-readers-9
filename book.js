@@ -183,7 +183,7 @@
     var tin = host.querySelector('.tin');
     if (!tin) return;
     var avail = Math.max(60, host.clientHeight - 20);
-    var max = window.innerWidth < 600 ? 42 : 58;
+    var max = window.innerWidth < 600 ? 42 : Math.max(58, Math.min(96, Math.round(window.innerWidth / 22)));
     var min = 15;
     var lo = min, hi = max, best = min;
     function fits(sz) {
