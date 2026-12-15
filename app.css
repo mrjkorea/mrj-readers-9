@@ -247,3 +247,30 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
   .card.step-read .gate{flex:0 0 auto}
   .help{top:10px;right:10px}
 }
+
+/* ---------- one level at a time + finished book marks (Jay 2026-12-15) ---------- */
+.levelbar{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 8px;align-items:stretch}
+.leveltab{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:11px 16px;border-radius:13px;
+  border:2px solid var(--line);background:#fff;color:var(--ink);font-weight:800;text-align:left;min-width:112px;
+  box-shadow:0 2px 8px rgba(16,26,36,.06)}
+.leveltab .lt-name{font-family:Georgia,"Iowan Old Style",serif;font-size:19px;line-height:1.15}
+.leveltab .lt-count{font-size:12px;font-weight:600;color:var(--mut)}
+.leveltab:hover{border-color:#b9d6ca}
+.leveltab.on{background:#1f7a5c;border-color:#1f7a5c;color:#fff;box-shadow:0 6px 16px rgba(31,122,92,.24)}
+.leveltab.on .lt-count{color:#d7efe6}
+.one-level .shelf{display:none;margin-top:10px}
+.one-level .shelf.on{display:block}
+.booklink.done .cover{outline:4px solid #2fb37c;outline-offset:-4px;box-shadow:0 0 0 4px rgba(47,179,124,.22),0 8px 22px rgba(16,26,36,.2)}
+.booklink.done .cover::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(47,179,124,.10),rgba(14,70,52,.28));pointer-events:none}
+.booklink.done .cover .tt,.booklink.done .cover .lv{position:absolute;z-index:2}
+.donebadge{position:absolute;top:7px;right:7px;z-index:3;display:inline-flex;align-items:center;gap:3px;
+  background:#2fb37c;color:#fff;font-size:11px;font-weight:900;line-height:1;padding:5px 8px;border-radius:99px;
+  box-shadow:0 2px 8px rgba(0,0,0,.28);white-space:nowrap}
+.booklink.done .meta .pill.done{background:#e3f6ed;border-color:#9bd8bd;color:#0f674c;font-weight:800}
+@media (min-width:900px){
+  .levelbar{gap:14px;margin:20px 0 10px}
+  .leveltab{padding:14px 22px;border-radius:16px;min-width:150px}
+  .leveltab .lt-name{font-size:clamp(20px,1.6vw,26px)}
+  .leveltab .lt-count{font-size:13px}
+  .donebadge{font-size:12px;padding:6px 10px;top:9px;right:9px}
+}

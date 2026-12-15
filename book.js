@@ -5,6 +5,8 @@
   var B = null, REC = { books: {} };
   var steps = [], step = 0, pi = 0;
   var audio = null, audGen = 0, raf = 0;
+  var TIMINGS = null, timingsPromise = null;
+  var TIMINGS_BASE = 'https://mrjkorea.github.io/mrj-readers/timings/';
   var readGateUpdate = null;
   var qi = 0, answers = [], quizActive = false;
   var sayLines = [], si = 0, sayScores = {}, rec = null, chunks = [];
@@ -244,6 +246,15 @@
     })(0);
   }
 
+  function loadTimings() {
+    if (timingsPromise) return timingsPromise;
+    timingsPromise = fetch(TIMINGS_BASE + encodeURIComponent(window.BOOK_ID || '') + '.json?v=20261215')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { TIMINGS = j; return j; })
+      .catch(function () { return null; });
+    return timingsPromise;
+  }
+
   /* ---------- steps ---------- */
   function buildSteps() {
     steps = ['listen', 'read'];
@@ -330,17 +341,45 @@
     var pg = B.pages[p];
     var ws = document.querySelectorAll('.text .w');
     var n = ws.length;
+    var finished = false;
+    loadTimings();
+    function startsForPage() {
+      if (pg.w && pg.w.length) {
+        return (typeof pg.w[0] === 'number') ? pg.w : pg.w.map(function (x) { return x && x.length ? x[0] : 0; });
+      }
+      if (TIMINGS && TIMINGS.p && TIMINGS.p[p]) return TIMINGS.p[p];
+      return null;
+    }
+    function pageCut() {
+      if (TIMINGS && TIMINGS.c && TIMINGS.c[p] != null) return Number(TIMINGS.c[p]);
+      if (pg.cut != null) return Number(pg.cut);
+      return null;
+    }
+    function finishPage() {
+      if (finished) return;
+      finished = true;
+      clearHighlight();
+      onend && onend();
+    }
     function apply() {
       if (gen !== audGen || audio !== a) return;
+      var t = a.currentTime || 0;
+      var cut = pageCut();
+      if (cut != null && t >= cut) {
+        try { a.pause(); } catch (e) {}
+        finishPage();
+        return;
+      }
       var idx = 0;
-      if (pg.w && pg.w.length) {
-        var t = a.currentTime || 0, i = 0;
-        for (var k = 0; k < pg.w.length; k++) { if (t >= pg.w[k][0]) i = k; else break; }
-        idx = i;
+      var starts = startsForPage();
+      if (starts && starts.length) {
+        var i = 0;
+        for (var k = 0; k < starts.length; k++) { if (t + 0.06 >= starts[k]) i = k; else break; }
+        idx = Math.min(n ? n - 1 : starts.length - 1, i);
       } else if (n) {
         var d = a.duration;
         if (d && isFinite(d) && d > 0) {
-          idx = Math.min(n - 1, Math.max(0, Math.floor(((a.currentTime || 0) / d) * n)));
+          idx = Math.min(n - 1, Math.max(0, Math.floor((t / d) * n)));
         }
       }
       highlight(idx);
@@ -348,14 +387,13 @@
     function tick() {
       if (gen !== audGen || audio !== a) return;
       apply();
-      if (!a.paused && !a.ended) raf = requestAnimationFrame(tick);
+      if (!finished && !a.paused && !a.ended) raf = requestAnimationFrame(tick);
     }
     a.ontimeupdate = apply;
     a.onloadedmetadata = apply;
     a.onended = function () {
       if (gen !== audGen) return;
-      clearHighlight();
-      onend && onend();
+      finishPage();
     };
     apply();
     raf = requestAnimationFrame(tick);
@@ -847,6 +885,7 @@
     fetch('book.json').then(function (r) { return r.json(); }).then(function (j) {
       B = j;
       B.id = B.id || window.BOOK_ID;
+      loadTimings();
       buildSteps();
       $('#cover').innerHTML = '<div class="bcover"><img alt=""><div class="sh"></div>' +
         '<button class="back">◀ Shelf</button>' +
