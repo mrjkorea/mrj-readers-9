@@ -111,6 +111,8 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
 .tabs button.tab-say.on{background:#ef8a1f;border-color:#d97612;color:#fff}
 .tabs button.tab-quiz{background:#ffe2e2;border-color:#f09292;color:#9b1c1c}
 .tabs button.tab-quiz.on{background:#e04b4b;border-color:#c93434;color:#fff}
+.tabs button.done{background:#1f9d63;border-color:#177a4d;color:#fff}
+.tabs button.done.on{background:#177a4d;border-color:#11613c;color:#fff}
 
 .card{border-top:6px solid var(--line);box-shadow:0 8px 24px rgba(20,32,43,.09)}
 .card.step-listen{border-top-color:#3b82f6;background:#f4f9ff}
