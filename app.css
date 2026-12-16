@@ -52,6 +52,10 @@ button{font:inherit;cursor:pointer}
 .media video.on{opacity:1}
 .h{font-family:Georgia,serif;font-size:21px;font-weight:700;text-decoration:underline;text-decoration-color:var(--gold);
   text-underline-offset:5px;margin:13px 16px 2px}
+.h .hline+.hline{margin-top:4px}
+.cap{display:block;font-family:Georgia,serif;font-style:italic;font-size:14px;line-height:1.4;color:#6b5a3a;
+  background:#f8f1df;border:1px solid #ecdfbf;border-radius:8px;padding:6px 9px;margin:8px 16px 0}
+.cap .cap-line+.cap-line{margin-top:3px}
 .text{padding:8px 16px 6px;font-family:Georgia,"Iowan Old Style",serif;font-size:23px;line-height:1.5}
 .text .w{border-radius:5px;padding:0 1px;transition:background .08s}
 .text .w.now{background:#ffe9a8;box-shadow:0 0 0 2px #ffe9a8}
@@ -215,14 +219,15 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
   .tabs button{font-size:clamp(16px,1.35vw,21px);padding:14px 18px;border-radius:13px}
   .card{border-radius:20px}
   .card.step-listen,.card.step-read,.card.step-song{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);
-    grid-template-rows:auto minmax(0,1fr) auto auto;
-    grid-template-areas:"m h" "m t" "m b" "m g";
+    grid-template-rows:auto auto minmax(0,1fr) auto auto;
+    grid-template-areas:"m h" "m c" "m t" "m b" "m g";
     height:calc(100dvh - 130px);min-height:560px}
   .card.step-listen .media,.card.step-read .media,.card.step-song .media{grid-area:m;height:100%;min-height:0;width:100%;aspect-ratio:auto;border-right:1px solid var(--line)}
   .card.step-listen .media img,.card.step-read .media img,.card.step-song .media img{object-fit:contain;background:#0e1416}
   .card.step-listen .media .clipvideo,.card.step-read .media .clipvideo{object-fit:contain;background:#000}
   .card.step-listen .media .clipbtn,.card.step-read .media .clipbtn{bottom:18px;left:18px;font-size:17px;padding:14px 22px}
-  .card .h{grid-area:h;font-size:clamp(22px,2vw,34px);margin:18px clamp(20px,2.4vw,44px) 4px;align-self:end}
+  .card .h{grid-area:h;font-size:clamp(22px,2vw,34px);margin:18px clamp(20px,2.4vw,44px) 2px;align-self:end}
+  .card .cap{grid-area:c;margin:4px clamp(20px,2.4vw,44px) 4px;font-size:clamp(13px,1.05vw,17px);max-height:18vh;overflow:auto;align-self:start}
   .card .text,.card.step-song .text{grid-area:t;height:auto;min-height:0;max-height:none;padding:8px clamp(20px,2.4vw,44px);overflow:hidden}
   .card .bar{grid-area:b;padding:14px clamp(20px,2.4vw,44px) 18px;gap:12px;flex-wrap:wrap}
   .card.step-read .gate{grid-area:g;padding:0 clamp(20px,2.4vw,44px) 14px;font-size:16px;text-align:left;margin:0}
@@ -244,6 +249,7 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
   .wrap{padding:10px 10px 80px}
   .card.step-listen,.card.step-read,.card.step-song{display:flex;flex-direction:column;height:calc(100dvh - 100px);min-height:420px}
   .card.step-listen .media,.card.step-read .media,.card.step-song .media{height:min(31vh,280px);min-height:170px;flex:0 0 auto;aspect-ratio:auto}
+  .card .cap{margin:6px 12px 0;font-size:13px;padding:5px 8px;flex:0 0 auto;max-height:15vh;overflow:auto}
   .card .text,.card.step-song .text{flex:1 1 auto;height:auto;min-height:0;overflow:hidden}
   .card .bar{flex:0 0 auto}
   .card.step-read .gate{flex:0 0 auto}

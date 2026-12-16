@@ -151,6 +151,36 @@
     a.play().catch(function () { audio = null; speak(txt); });
   }
 
+  /* ---------- headings and plain picture captions ---------- */
+  function headingLines(pg) {
+    if (!pg) return [];
+    if (Array.isArray(pg.hs) && pg.hs.length) return pg.hs.filter(function (x) { return (x || '').trim(); });
+    return pg.h ? [pg.h] : [];
+  }
+  function captionLines(pg) {
+    if (!pg || !pg.c) return [];
+    var a = Array.isArray(pg.c) ? pg.c : [pg.c];
+    return a.filter(function (x) { return (x || '').trim(); });
+  }
+  function fillHead(host, pg) {
+    if (!host) return;
+    host.innerHTML = '';
+    var lines = headingLines(pg);
+    if (!lines.length) { host.classList.add('hidden'); return; }
+    host.classList.remove('hidden');
+    lines.forEach(function (t) {
+      var d = el('div', 'hline', t);
+      host.appendChild(d);
+    });
+  }
+  function fillCap(host, pg) {
+    if (!host) return;
+    host.innerHTML = '';
+    var lines = captionLines(pg);
+    if (!lines.length) { host.classList.add('hidden'); return; }
+    host.classList.remove('hidden');
+    lines.forEach(function (t) { host.appendChild(el('div', 'cap-line', t)); });
+  }
   /* ---------- word rendering and dynamic text size ---------- */
   function tokens(t) { return (t || '').match(/[A-Za-z0-9'’\-]+|[^A-Za-z0-9'’\-\s]+|\s+/g) || []; }
   function renderText(host, text, page, mode) {
@@ -248,7 +278,7 @@
 
   function loadTimings() {
     if (timingsPromise) return timingsPromise;
-    timingsPromise = fetch(TIMINGS_BASE + encodeURIComponent(window.BOOK_ID || '') + '.json?v=20261215')
+    timingsPromise = fetch(TIMINGS_BASE + encodeURIComponent(window.BOOK_ID || '') + '.json?v=20261216')
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) { TIMINGS = j; return j; })
       .catch(function () { return null; });
@@ -338,15 +368,15 @@
     var pg = B.pages[pi];
     var c = el('div', 'card step-listen');
     c.innerHTML = '<div class="media"><img alt=""></div>' +
-      '<div class="h"></div><div class="text"></div>' +
+      '<div class="h"></div><div class="cap hidden"></div><div class="text"></div>' +
       '<div class="bar"><button class="b" id="prev">◀</button><div class="sp"></div>' +
       '<span class="hint" id="cnt"></span><div class="sp"></div>' +
       '<button class="b listen-again" id="again">🔊 Listen again</button>' +
       '<button class="b primary" id="next" disabled>Next ▶</button></div>';
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
-    $('.h', c).textContent = pg.h || '';
-    if (!pg.h) $('.h', c).classList.add('hidden');
+    fillHead($('.h', c), pg);
+    fillCap($('.cap', c), pg);
     renderText($('.text', c), pg.t, pi, 'listen');
     fitText($('.text', c));
     savePos();
@@ -453,7 +483,7 @@
     var gateOn = earlyReadGate();
     var c = el('div', 'card step-read');
     c.innerHTML = '<div class="media"><img alt=""></div>' +
-      '<div class="h"></div><div class="text"></div>' +
+      '<div class="h"></div><div class="cap hidden"></div><div class="text"></div>' +
       '<div class="bar"><button class="b" id="prev">◀</button><div class="sp"></div>' +
       '<span class="hint" id="cnt"></span><div class="sp"></div>' +
       '<button class="b primary" id="next">Next ▶</button></div>' +
@@ -461,8 +491,8 @@
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
     addClip($('.media', c), pi + 1);
-    $('.h', c).textContent = pg.h || '';
-    if (!pg.h) $('.h', c).classList.add('hidden');
+    fillHead($('.h', c), pg);
+    fillCap($('.cap', c), pg);
     renderText($('.text', c), pg.t, pi, 'read');
     fitText($('.text', c));
     savePos();
@@ -488,11 +518,14 @@
   function renderSong() {
     var pg = B.pages[pi];
     var c = el('div', 'card step-song');
-    c.innerHTML = '<div class="media"><img alt=""></div><div class="text"></div>' +
+    c.innerHTML = '<div class="media"><img alt=""></div>' +
+      '<div class="h hidden"></div><div class="cap hidden"></div><div class="text"></div>' +
       '<div class="bar"><button class="b" id="play">🔊 Sing it again</button><div class="sp"></div>' +
       '<button class="b primary" id="next">Next ▶</button></div>';
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('img', c).src = asset('p' + (pi + 1) + '.jpg');
+    fillHead($('.h', c), pg);
+    fillCap($('.cap', c), pg);
     renderText($('.text', c), pg.t, pi, 'song');
     fitText($('.text', c));
     savePos();
