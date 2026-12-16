@@ -75,7 +75,9 @@
   function mergeBook(a, b) {
     a = a || {}; b = b || {};
     var as = Number(a.seen) || 0, bs = Number(b.seen) || 0;
-    var out = Object.assign({}, as >= bs ? a : b, as >= bs ? b : a);
+    var newer = as >= bs ? a : b, older = as >= bs ? b : a;
+    var out = Object.assign({}, older, newer);
+    if (!newer.readWords && older.readWords) out.readWords = older.readWords;
     out.done = !!(a.done || b.done);
     out.done_listen = !!(a.done_listen || b.done_listen || a.heardAll || b.heardAll);
     out.heardAll = !!(a.heardAll || b.heardAll || out.done_listen);
@@ -85,6 +87,8 @@
     out.doneQuiz = !!(a.doneQuiz || b.doneQuiz);
     var heard = mergeMapOr(a.heard, b.heard);
     if (Object.keys(heard).length) out.heard = heard;
+    var tapped = mergeMapOr(mergeMapOr(a.readTapped, b.readTapped), mergeMapOr(a.readWords, b.readWords));
+    if (Object.keys(tapped).length) out.readTapped = tapped;
     var sa = {}, keysSa = {};
     Object.keys(a.sayAttempts || {}).forEach(function (k) { keysSa[k] = 1; });
     Object.keys(b.sayAttempts || {}).forEach(function (k) { keysSa[k] = 1; });
@@ -393,10 +397,39 @@
         s.dataset.w = t.replace(/[^A-Za-z0-9'’\-]/g, '');
         if (rd[page + ':' + wi]) s.classList.add('hl');
         if (mode === 'read') {
+          var holdTimer = 0, didHold = false, downX = 0, downY = 0, speakTimer = 0;
+          function cancelHold() {
+            if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
+          }
+          s.addEventListener('pointerdown', function (e) {
+            if (e.button != null && e.button !== 0) return;
+            cancelHold();
+            didHold = false;
+            downX = e.clientX; downY = e.clientY;
+            try { if (s.setPointerCapture) s.setPointerCapture(e.pointerId); } catch (err) {}
+            holdTimer = setTimeout(function () {
+              holdTimer = 0;
+              didHold = true;
+              s.classList.add('speaking');
+              if (speakTimer) clearTimeout(speakTimer);
+              speakTimer = setTimeout(function () { s.classList.remove('speaking'); }, 600);
+              sayWord(s.dataset.w);
+            }, 420);
+          });
+          s.addEventListener('pointermove', function (e) {
+            if (holdTimer && (Math.abs(e.clientX - downX) > 10 || Math.abs(e.clientY - downY) > 10)) cancelHold();
+          });
+          s.addEventListener('pointerup', function () {
+            cancelHold();
+            if (didHold) setTimeout(function () { didHold = false; }, 120);
+          });
+          s.addEventListener('pointercancel', function () { cancelHold(); didHold = false; });
+          s.addEventListener('pointerleave', function () { cancelHold(); });
+          s.addEventListener('contextmenu', function (e) { e.preventDefault(); });
           s.addEventListener('click', function (e) {
             e.stopPropagation();
-            sayWord(s.dataset.w);
-            markReadWord(page, +s.dataset.i);
+            if (didHold) return;
+            toggleReadWord(page, +s.dataset.i);
             if (readGateUpdate) readGateUpdate();
           });
         }
@@ -427,20 +460,26 @@
     host.style.fontSize = best + 'px';
     if (!fits(best)) host.style.overflowY = 'auto';
   }
-  function markReadWord(page, i) {
-    var st = Object.assign({}, bookState());
-    var rd = st.readWords || {};
+  function toggleReadWord(page, i) {
+    var st = bookState();
+    var rd = Object.assign({}, st.readWords || {});
+    var tapped = Object.assign({}, st.readTapped || {});
     var k = page + ':' + i;
-    if (!rd[k]) { rd[k] = 1; setState({ readWords: rd }); }
+    var on = !rd[k];
+    if (on) rd[k] = 1; else delete rd[k];
+    tapped[k] = 1;
+    setState({ readWords: rd, readTapped: tapped });
     var s = $('.text .w[data-i="' + i + '"]');
-    if (s) s.classList.add('hl');
+    if (s) s.classList.toggle('hl', on);
   }
   function allTapped(page) {
     var ws = document.querySelectorAll('.text .w');
     if (!ws.length) return true;
-    var rd = bookState().readWords || {};
+    var bs = bookState();
+    var rd = bs.readWords || {}, tp = bs.readTapped || {};
     for (var i = 0; i < ws.length; i++) {
-      if (!rd[page + ':' + i]) return false;
+      var k = page + ':' + i;
+      if (!rd[k] && !tp[k]) return false;
     }
     return true;
   }
@@ -1242,7 +1281,7 @@
   function howTo() {
     var desc = {
       listen: '<b>Listen.</b> Listen to each page. Tap Listen again as often as you like.',
-      read: earlyReadGate() ? '<b>Read.</b> Tap every word to hear it and mark it as read.' : '<b>Read.</b> Tap a word to hear it and mark it as read.',
+      read: earlyReadGate() ? '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. Highlight every word on the page to go on.' : '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it.',
       song: '<b>Song.</b> Sing along if you want. It is optional.',
       say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
       quiz: '<b>Quiz.</b> Use the numbers at the top to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. A perfect score is a celebration. After a try you only see how many you got wrong, not the answers.'
