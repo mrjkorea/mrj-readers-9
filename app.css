@@ -67,9 +67,29 @@ button.b.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.b:disabled{opacity:.4}
 .hint{color:var(--mut);font-size:12.5px;text-align:center}
 .gate{color:#8a5b00;font-size:12.5px;text-align:center;margin-top:4px}
-.quiz{padding:16px}
+.quiz{padding:14px;display:flex;flex-direction:column;height:calc(100dvh - 100px);min-height:320px;overflow:hidden}
 .quiz h2{font-size:19px;margin:0 0 10px}
-.q{font-size:19px;font-family:Georgia,serif;margin:0 0 12px}
+.qtop{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 8px;flex:0 0 auto}
+.qtop h2{margin:0}
+.qprog{font-size:13px;font-weight:800;color:#9b1c1c;background:#ffe9e9;border:1px solid #f3b5b5;border-radius:999px;padding:3px 10px;white-space:nowrap}
+.qnav{display:flex;flex-wrap:wrap;gap:7px;padding:4px 0 10px;flex:0 0 auto}
+.qnav button{min-width:42px;height:42px;padding:0 8px;border-radius:10px;border:2px solid #f0c0c0;background:#fff;color:#7a1f1f;font-size:16px;font-weight:800}
+.qnav button.answered{border-color:#7ac99c;background:#e6f7ee;color:#125c3a}
+.qnav button.on{background:#e04b4b;border-color:#c93434;color:#fff}
+.qnav button.answered.on{background:#1f9d63;border-color:#177a4d;color:#fff}
+.qnav button:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+.qstage{flex:1 1 0;min-height:0;overflow:hidden;display:flex;align-items:stretch;padding:2px 0 4px}
+.qfit{width:100%;max-height:100%;min-height:0;overflow-y:hidden;display:flex;flex-direction:column;justify-content:center;line-height:1.3}
+.qfit .q{font-size:1em;font-weight:700;line-height:1.32;font-family:Georgia,"Iowan Old Style",serif;margin:0 0 .65em}
+.qfit #opts{display:flex;flex-direction:column;gap:.55em}
+.qfit .opt{font-size:.88em;line-height:1.35;padding:.72em .92em;margin:0;border-radius:.5em;text-align:left;width:100%;color:var(--ink);background:#fff;border:1px solid var(--line);border-left:5px solid #f0a0a0}
+.qfit .opt.sel{background:#ffe0e0;border-color:#e04b4b;border-left-color:#c93434}
+.quizbar{flex:0 0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0 2px}
+.quizbar .sp{flex:1}
+.quizbar #done{min-width:138px;padding:13px 20px;font-size:17px;font-weight:800;background:#e04b4b;border-color:#e04b4b;color:#fff}
+.quizbar #done.ready{background:#1f9d63;border-color:#177a4d}
+.qhint{flex:0 0 auto;min-height:18px;font-size:13.5px;font-weight:700;color:#9b1c1c;text-align:center;padding-top:4px}
+.qhint:empty{display:none}
 .opt{display:block;width:100%;text-align:left;margin-bottom:8px;padding:13px;border-radius:11px;
   border:1px solid var(--line);background:#fff;font-size:16px;color:var(--ink)}
 .opt.sel{background:#eef2f7;border-color:#9db3c8}
@@ -233,8 +253,14 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
   .card.step-read .gate{grid-area:g;padding:0 clamp(20px,2.4vw,44px) 14px;font-size:16px;text-align:left;margin:0}
   .card.step-listen .bar .hint,.card.step-read .bar .hint{font-size:15px}
   button.b{font-size:clamp(16px,1.2vw,20px);padding:14px 20px;border-radius:13px}
-  .quiz{padding:clamp(22px,3vw,50px) clamp(22px,6vw,140px)}
+  .quiz{height:calc(100dvh - 130px);padding:clamp(18px,2.2vw,34px) clamp(22px,6vw,140px)}
   .quiz h2{font-size:clamp(22px,2vw,32px)}
+  .qtop{margin-bottom:10px}
+  .qprog{font-size:clamp(14px,1.1vw,18px);padding:5px 12px}
+  .qnav{gap:9px;padding:6px 0 12px}
+  .qnav button{min-width:48px;height:48px;font-size:clamp(18px,1.5vw,22px);border-radius:12px}
+  .quizbar{padding-top:12px}
+  .quizbar #done{font-size:clamp(18px,1.5vw,24px);padding:14px 26px;min-width:170px}
   .q{font-size:clamp(22px,2.2vw,34px)}
   .opt{font-size:clamp(17px,1.35vw,22px);padding:16px 20px}
   .res{font-size:clamp(24px,2.4vw,36px)}
@@ -247,6 +273,9 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
 }
 @media (max-width:899px){
   .wrap{padding:10px 10px 80px}
+  .quiz{padding:12px;height:calc(100dvh - 92px);min-height:320px}
+  .qnav{gap:6px;padding:3px 0 8px}
+  .qnav button{min-width:40px;height:40px;font-size:15px;border-radius:9px}
   .card.step-listen,.card.step-read,.card.step-song{display:flex;flex-direction:column;height:calc(100dvh - 100px);min-height:420px}
   .card.step-listen .media,.card.step-read .media,.card.step-song .media{height:min(31vh,280px);min-height:170px;flex:0 0 auto;aspect-ratio:auto}
   .card .cap{margin:6px 12px 0;font-size:13px;padding:5px 8px;flex:0 0 auto;max-height:15vh;overflow:auto}

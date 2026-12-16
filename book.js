@@ -8,7 +8,7 @@
   var TIMINGS = null, timingsPromise = null;
   var TIMINGS_BASE = 'https://mrjkorea.github.io/mrj-readers/timings/';
   var readGateUpdate = null;
-  var qi = 0, answers = [], quizActive = false;
+  var qi = 0, answers = [], quizActive = false, quizHint = '';
   var sayLines = [], si = 0, sayScores = {}, rec = null, chunks = [];
   var BOOK_ID = String(window.BOOK_ID || '');
   var KEY = 'rdr:' + BOOK_ID + ':';
@@ -939,7 +939,7 @@
     var info = quizInfo();
     if (quizActive) return renderQuiz();
     if (info.qz.perfect || info.attempts.length >= 3) return renderQuizResult(info.qz, info.attempts);
-    qi = 0; answers = []; quizActive = true;
+    qi = 0; answers = []; quizActive = true; quizHint = '';
     renderQuiz();
   }
   function playQuizAudio(q) {
@@ -950,38 +950,110 @@
     a.onerror = fallback;
     a.play().catch(fallback);
   }
-  function renderQuiz() {
-    if (qi >= B.quiz.length) return finishQuiz();
+  function fitQuiz() {
+    var stage = $('#qstage'), fit = $('#qfit');
+    if (!stage || !fit) return;
+    var avail = stage.clientHeight;
+    if (!avail) return;
+    var vw = window.innerWidth;
+    var max = vw < 600 ? 36 : Math.max(40, Math.min(60, Math.round(vw / 22)));
+    var min = 12;
+    var lo = min, hi = max, best = min;
+    fit.style.overflowY = 'hidden';
+    function fits(sz) {
+      fit.style.fontSize = sz + 'px';
+      return fit.scrollHeight <= avail + 1;
+    }
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (fits(mid)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    fit.style.fontSize = best + 'px';
+    if (!fits(best)) fit.style.overflowY = 'auto';
+  }
+  function paintQuizNav(c) {
+    var nav = $('#qnav', c);
+    if (!nav) return;
+    var answered = 0;
+    for (var k = 0; k < B.quiz.length; k++) {
+      if (answers[k] != null) answered++;
+      var b = nav.children[k];
+      if (!b) continue;
+      b.classList.toggle('on', k === qi);
+      b.classList.toggle('answered', answers[k] != null);
+      if (k === qi) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    }
+    var prog = $('#qprog', c);
+    if (prog) prog.textContent = 'Question ' + (qi + 1) + ' of ' + B.quiz.length + ' · ' + answered + ' of ' + B.quiz.length + ' answered';
+    var done = $('#done', c);
+    if (done) done.classList.toggle('ready', answered === B.quiz.length);
+    var hint = $('#qhint', c);
+    if (hint) hint.textContent = quizHint || '';
+  }
+  function renderQuiz(idx) {
+    if (idx != null) qi = idx;
+    if (!B.quiz || !B.quiz.length) return finishQuiz();
+    if (qi < 0 || qi >= B.quiz.length) qi = 0;
     var q = B.quiz[qi];
     var info = quizInfo();
     var tryNo = info.attempts.length + 1;
     var c = el('div', 'card quiz step-quiz');
-    c.innerHTML = '<h2>Quiz · try ' + tryNo + ' of 3 · question ' + (qi + 1) + ' of ' + B.quiz.length + '</h2>' +
-      '<p class="q"></p><div id="opts"></div>' +
-      '<div class="bar" style="padding:12px 0 0"><button class="b" id="hear">🔊 Hear it</button><div class="sp"></div>' +
-      '<button class="b primary" id="next" disabled>Next ▶</button></div>';
+    var nav = '';
+    for (var n = 1; n <= B.quiz.length; n++) {
+      nav += '<button type="button" aria-label="Question ' + n + '">' + n + '</button>';
+    }
+    c.innerHTML = '<div class="qtop"><h2>Quiz · try ' + tryNo + ' of 3</h2><div class="qprog" id="qprog"></div></div>' +
+      '<div class="qnav" id="qnav" role="tablist" aria-label="Quiz questions">' + nav + '</div>' +
+      '<div class="qstage" id="qstage"><div class="qfit" id="qfit">' +
+      '<p class="q"></p><div id="opts"></div></div></div>' +
+      '<div class="bar quizbar"><button class="b" id="hear">🔊 Hear it</button><div class="sp"></div>' +
+      '<button class="b primary" id="done">Finished ✓</button></div>' +
+      '<div class="qhint" id="qhint"></div>';
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('.q', c).textContent = q.q;
     var opts = $('#opts', c);
     q.o.forEach(function (t, i) {
       var b = el('button', 'opt' + (answers[qi] === i ? ' sel' : ''), t);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', answers[qi] === i ? 'true' : 'false');
       b.onclick = function () {
         answers[qi] = i;
-        Array.prototype.forEach.call(opts.children, function (x) { x.classList.remove('sel'); });
-        b.classList.add('sel');
-        $('#next', c).disabled = false;
+        quizHint = '';
+        Array.prototype.forEach.call(opts.children, function (x, k) {
+          x.classList.toggle('sel', k === i);
+          x.setAttribute('aria-pressed', k === i ? 'true' : 'false');
+        });
+        paintQuizNav(c);
       };
       opts.appendChild(b);
     });
-    $('#next', c).disabled = answers[qi] == null;
-    if (qi === B.quiz.length - 1) $('#next', c).textContent = 'Finish ▶';
-    $('#next', c).onclick = function () { stopAudio(); qi++; renderQuiz(); };
+    var navEl = $('#qnav', c);
+    Array.prototype.forEach.call(navEl.children, function (b, i) {
+      b.onclick = function () { quizHint = ''; stopAudio(); renderQuiz(i); };
+    });
+    paintQuizNav(c);
+    fitQuiz();
+    if (window.requestAnimationFrame) requestAnimationFrame(fitQuiz);
+    $('#done', c).onclick = function () {
+      var miss = [];
+      for (var k = 0; k < B.quiz.length; k++) {
+        if (answers[k] == null) miss.push(k + 1);
+      }
+      if (miss.length) {
+        quizHint = 'Please answer question ' + miss.join(', ') + ' first.';
+        renderQuiz(miss[0] - 1);
+        return;
+      }
+      finishQuiz();
+    };
     $('#hear', c).onclick = function () { playQuizAudio(q); };
     playQuizAudio(q);
   }
   function finishQuiz() {
     stopAudio();
     quizActive = false;
+    quizHint = '';
     var info = quizInfo();
     var attempts = info.attempts.slice();
     var right = 0, wrong = [];
@@ -1134,7 +1206,7 @@
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('#backshelf', c).onclick = function () { location.href = '../../index.html'; };
     var rb = $('#retry', c);
-    if (rb) rb.onclick = function () { qi = 0; answers = []; quizActive = true; renderQuiz(); };
+    if (rb) rb.onclick = function () { qi = 0; answers = []; quizActive = true; quizHint = ''; renderQuiz(); };
     var sb = $('#showchoices', c);
     if (sb) sb.onclick = function () {
       var box = $('#choicesbox', c);
@@ -1173,7 +1245,7 @@
       read: earlyReadGate() ? '<b>Read.</b> Tap every word to hear it and mark it as read.' : '<b>Read.</b> Tap a word to hear it and mark it as read.',
       song: '<b>Song.</b> Sing along if you want. It is optional.',
       say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
-      quiz: '<b>Quiz.</b> You get up to 3 tries. A perfect score is a celebration. After a try you only see how many you got wrong, not the answers.'
+      quiz: '<b>Quiz.</b> Use the numbers at the top to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. A perfect score is a celebration. After a try you only see how many you got wrong, not the answers.'
     };
     var items = steps.map(function (s) { return '<li>' + desc[s] + '</li>'; }).join('');
     var d = el('div', 'sheet');
@@ -1221,6 +1293,8 @@
       window.addEventListener('resize', function () {
         var h = document.querySelector('.text');
         if (h) fitText(h);
+        var qf = document.querySelector('.qfit');
+        if (qf) fitQuiz();
       });
     }).catch(function (e) {
       document.body.innerHTML = '<p style="padding:24px;font-family:sans-serif">This book did not load. Check the connection and reload.</p>';
