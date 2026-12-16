@@ -168,6 +168,13 @@
       finishCloudLoad(tok);
       return;
     }
+    setTimeout(function () {
+      if (tok !== loadToken || !cloudLoading) return;
+      cloudLoading = false;
+      updateOpenButton();
+      flushCloudWaiters();
+      refreshOpenView();
+    }, 3500);
     MRJ_AUTH.loadPack('readers').then(function (r) {
       if (tok !== loadToken) return;
       if (r && r.ok) {
