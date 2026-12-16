@@ -95,12 +95,20 @@
   });
 
   /* Finished books: same pack as the player (local cache + online readers pack). */
+  function studentScope() {
+    try { return window.MRJ_AUTH && MRJ_AUTH.student ? String(MRJ_AUTH.student() || '').trim().toLowerCase().replace(/\s+/g, ' ') : ''; } catch (e) { return ''; }
+  }
   function localDoneBooks() {
-    var out = {};
+    var out = {}, sc = studentScope(), prefix = sc ? 'rdr:' + sc + ':' : '';
     try {
       for (var i = 0; i < localStorage.length; i++) {
         var k = localStorage.key(i);
         if (!k || k.indexOf('rdr:') !== 0 || !/:p$/.test(k)) continue;
+        if (sc) {
+          if (k.indexOf(prefix) !== 0 || !/^[^:]+:p$/.test(k.slice(prefix.length))) continue;
+        } else if (!/^rdr:[^:]+:p$/.test(k)) {
+          continue;
+        }
         try {
           var o = JSON.parse(localStorage.getItem(k) || '{}');
           if (o && o.books) {
@@ -169,7 +177,7 @@
     } catch (e) {}
   }
   loadCloud();
-  document.addEventListener('mrj-auth-ready', loadCloud);
+  document.addEventListener('mrj-auth-ready', function () { paintDone(doneBooks()); loadCloud(); });
   window.addEventListener('pageshow', function () { paintDone(doneBooks()); });
   window.addEventListener('storage', function () { paintDone(doneBooks()); });
 })();

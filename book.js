@@ -10,85 +10,275 @@
   var readGateUpdate = null;
   var qi = 0, answers = [], quizActive = false;
   var sayLines = [], si = 0, sayScores = {}, rec = null, chunks = [];
-  var KEY = 'rdr:' + (window.BOOK_ID || '') + ':';
+  var BOOK_ID = String(window.BOOK_ID || '');
+  var KEY = 'rdr:' + BOOK_ID + ':';
   var EARLY_READ_LEVELS = ['aa', 'A', 'B', 'C', 'D', 'E'];
+  var LEVEL_ORDER = ['aa', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'Z1', 'Z2'];
   var PRONOUNCE_SRC = 'https://mrjkorea.github.io/mrj-decodable-try/pronounce/grade-browser.js?v=dec20-20261016-cm510-hubert';
   var pronouncePromise = null;
-  var cloudReady = false, cloudQueued = false, cloudStarted = false;
+  var cloudReady = false, cloudQueued = false, cloudStarted = false, cloudLoading = false;
+  var cloudDirty = false, cloudWorking = false, cloudTimer = null, cloudRetry = null;
+  var loadToken = 0, authEpoch = 0, cloudWaiters = [], viewScope = '';
+  var coverSub = '';
 
   /* ---------- storage and the one MRJ sign-in score book ---------- */
-  function local() { try { return JSON.parse(localStorage.getItem(KEY + 'p') || '{}'); } catch (e) { return {}; } }
-  function saveLocal(o) { try { localStorage.setItem(KEY + 'p', JSON.stringify(o)); } catch (e) {} }
   function signedStudent() {
     try { return window.MRJ_AUTH && MRJ_AUTH.student ? String(MRJ_AUTH.student() || '').trim() : ''; } catch (e) { return ''; }
   }
+  function studentScope() {
+    return signedStudent().toLowerCase().replace(/\s+/g, ' ');
+  }
+  function localKey() {
+    var sc = studentScope();
+    return sc ? 'rdr:' + sc + ':' + BOOK_ID + ':p' : KEY + 'p';
+  }
+  function posKey() {
+    var sc = studentScope();
+    return sc ? 'rdr:' + sc + ':' + BOOK_ID + ':pos' : KEY + 'pos';
+  }
+  function local() { try { return JSON.parse(localStorage.getItem(localKey()) || '{}') || {}; } catch (e) { return {}; } }
+  function saveLocal(o) { try { localStorage.setItem(localKey(), JSON.stringify(o)); } catch (e) {} }
+  function boolMap(a) {
+    var out = {};
+    Object.keys(a || {}).forEach(function (k) { if (a[k]) out[k] = 1; });
+    return out;
+  }
+  function mergeMapOr(a, b) {
+    var out = boolMap(a);
+    Object.keys(b || {}).forEach(function (k) { if (b[k]) out[k] = b[k]; });
+    return out;
+  }
+  function mergeQuiz(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    var aa = Array.isArray(a.attempts) ? a.attempts : (a.last ? [a.last] : []);
+    var bb = Array.isArray(b.attempts) ? b.attempts : (b.last ? [b.last] : []);
+    var seen = {}, all = [];
+    aa.concat(bb).forEach(function (x) {
+      if (!x) return;
+      var key = [x.at || 0, x.n || 0, x.right || 0, x.total || 0,
+        JSON.stringify(x.wrong || []), JSON.stringify(x.answers || [])].join('|');
+      if (!seen[key]) { seen[key] = 1; all.push(x); }
+    });
+    all.sort(function (x, y) { return (x.at || 0) - (y.at || 0) || (x.n || 0) - (y.n || 0); });
+    all = all.slice(0, 3);
+    var out = Object.assign({}, b, a);
+    if (all.length) {
+      out.attempts = all;
+      out.attemptsCount = all.length;
+      out.last = all[all.length - 1];
+      out.best = all.reduce(function (m, x) { return Math.max(m, Number(x.right) || 0); }, 0);
+      out.perfect = all.some(function (x) { return !!x.perfect; });
+    }
+    return out;
+  }
+  function mergeBook(a, b) {
+    a = a || {}; b = b || {};
+    var as = Number(a.seen) || 0, bs = Number(b.seen) || 0;
+    var out = Object.assign({}, as >= bs ? a : b, as >= bs ? b : a);
+    out.done = !!(a.done || b.done);
+    out.done_listen = !!(a.done_listen || b.done_listen || a.heardAll || b.heardAll);
+    out.heardAll = !!(a.heardAll || b.heardAll || out.done_listen);
+    out.done_read = !!(a.done_read || b.done_read);
+    out.done_song = !!(a.done_song || b.done_song);
+    out.sayDone = !!(a.sayDone || b.sayDone);
+    out.doneQuiz = !!(a.doneQuiz || b.doneQuiz);
+    var heard = mergeMapOr(a.heard, b.heard);
+    if (Object.keys(heard).length) out.heard = heard;
+    var sa = {}, keysSa = {};
+    Object.keys(a.sayAttempts || {}).forEach(function (k) { keysSa[k] = 1; });
+    Object.keys(b.sayAttempts || {}).forEach(function (k) { keysSa[k] = 1; });
+    Object.keys(keysSa).forEach(function (k) { sa[k] = Math.max(Number((a.sayAttempts || {})[k]) || 0, Number((b.sayAttempts || {})[k]) || 0); });
+    if (Object.keys(sa).length) out.sayAttempts = sa;
+    var ss = {}, keysSs = {};
+    Object.keys(a.sayScores || {}).forEach(function (k) { keysSs[k] = 1; });
+    Object.keys(b.sayScores || {}).forEach(function (k) { keysSs[k] = 1; });
+    Object.keys(keysSs).forEach(function (k) { ss[k] = Math.max(Number((a.sayScores || {})[k]) || 0, Number((b.sayScores || {})[k]) || 0); });
+    if (Object.keys(ss).length) out.sayScores = ss;
+    if (a.quiz || b.quiz) out.quiz = mergeQuiz(a.quiz, b.quiz);
+    var pa = a.pos, pb = b.pos;
+    if (pa && pb) out.pos = (Number(pa.at) || 0) >= (Number(pb.at) || 0) ? pa : pb;
+    else if (pa || pb) out.pos = pa || pb;
+    out.seen = Math.max(as, bs);
+    return out;
+  }
   function mergeBooks(a, b) {
     a = a || {}; b = b || {};
-    var out = Object.assign({}, b);
-    Object.keys(a).forEach(function (k) {
-      if (!out[k] || (a[k] && (a[k].seen || 0) > (out[k].seen || 0))) out[k] = a[k];
-    });
+    var out = {}, keys = {};
+    Object.keys(a).forEach(function (k) { keys[k] = 1; });
+    Object.keys(b).forEach(function (k) { keys[k] = 1; });
+    Object.keys(keys).sort().forEach(function (k) { out[k] = mergeBook(a[k], b[k]); });
     return out;
+  }
+  function updateOpenButton() {
+    var btn = document.getElementById('open');
+    if (!btn) return;
+    var busy = cloudLoading;
+    btn.disabled = busy;
+    btn.textContent = busy ? 'Loading your progress…' : 'Open the book ▶';
+    if (!B) return;
+    var p = document.querySelector('.bcover p');
+    if (p) {
+      var b = bookState();
+      if (b.done) p.textContent = 'Finished · quiz ' + (b.quiz && b.quiz.last ? b.quiz.last.right + '/' + b.quiz.last.total : '—');
+      else if (coverSub) p.textContent = coverSub;
+    }
+  }
+  function flushCloudWaiters() {
+    var w = cloudWaiters; cloudWaiters = [];
+    w.forEach(function (fn) { try { fn(); } catch (e) {} });
+  }
+  function refreshOpenView() {
+    updateOpenButton();
+    if (!B || !steps.length) return;
+    var main = document.getElementById('main');
+    if (!main || main.classList.contains('hidden')) return;
+    if (viewScope !== studentScope()) {
+      main.classList.add('hidden');
+      var cover = document.getElementById('cover');
+      if (cover) cover.classList.remove('hidden');
+      step = 0; pi = 0; si = 0; viewScope = studentScope();
+      updateOpenButton();
+      return;
+    }
+    paintTabs();
+    var cur = steps[step];
+    if (cur && isStepDone(cur)) {
+      var sp = startSpot();
+      if (sp.step !== step || sp.page !== pi) { si = sp.si || 0; go(sp.step, sp.page); }
+      else if (sp.si != null && sp.si !== si) { si = sp.si; renderStep(); }
+    }
+  }
+  function finishCloudLoad(tok) {
+    if (tok !== loadToken) return;
+    cloudLoading = false; cloudReady = true; cloudStarted = true;
+    updateOpenButton();
+    if (cloudDirty || cloudQueued) { cloudQueued = false; scheduleCloud(0); }
+    flushCloudWaiters();
+    refreshOpenView();
+  }
+  function loadCloudProgress(done) {
+    if (done) cloudWaiters.push(done);
+    if (cloudLoading) return;
+    if (cloudReady && cloudStarted) { flushCloudWaiters(); return; }
+    cloudStarted = true; cloudLoading = true; cloudReady = false;
+    updateOpenButton();
+    var tok = ++loadToken;
+    if (!window.MRJ_AUTH || typeof MRJ_AUTH.loadPack !== 'function' || !signedStudent()) {
+      finishCloudLoad(tok);
+      return;
+    }
+    MRJ_AUTH.loadPack('readers').then(function (r) {
+      if (tok !== loadToken) return;
+      if (r && r.ok) {
+        var cloud = {};
+        if (r.progress_json) { try { cloud = JSON.parse(r.progress_json) || {}; } catch (e) { cloud = {}; } }
+        var localBooks = REC.books || {};
+        var mergedBooks = mergeBooks(localBooks, cloud.books || {});
+        REC = Object.assign({}, cloud, REC, { books: mergedBooks });
+        saveLocal(REC);
+        var differs = JSON.stringify(mergedBooks) !== JSON.stringify(cloud.books || {});
+        if (differs) { cloudDirty = true; }
+        finishCloudLoad(tok);
+      } else {
+        if (signedStudent()) { cloudDirty = true; cloudQueued = true; }
+        finishCloudLoad(tok);
+      }
+    }).catch(function () {
+      if (tok !== loadToken) return;
+      if (signedStudent()) { cloudDirty = true; cloudQueued = true; }
+      finishCloudLoad(tok);
+    });
+  }
+  function scheduleCloud(ms) {
+    if (cloudTimer) clearTimeout(cloudTimer);
+    cloudTimer = setTimeout(function () { cloudTimer = null; flushCloud(); }, ms == null ? 500 : ms);
+  }
+  function cloudPush(immediate) {
+    cloudDirty = true;
+    if (!cloudReady || cloudLoading) { cloudQueued = true; return; }
+    if (!window.MRJ_AUTH || typeof MRJ_AUTH.savePack !== 'function' || !signedStudent()) return;
+    if (immediate) {
+      if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; }
+      scheduleCloud(0);
+    } else if (!cloudTimer) {
+      scheduleCloud(700);
+    }
+  }
+  function flushCloud() {
+    if (cloudWorking || !cloudDirty) return;
+    if (!cloudReady || !window.MRJ_AUTH || typeof MRJ_AUTH.loadPack !== 'function' || typeof MRJ_AUTH.savePack !== 'function' || !signedStudent()) return;
+    cloudWorking = true; cloudDirty = false;
+    var epoch = authEpoch;
+    function again(retry) {
+      cloudWorking = false;
+      if (epoch !== authEpoch) return;
+      if (cloudDirty) scheduleCloud(retry ? 4000 : 250);
+    }
+    MRJ_AUTH.loadPack('readers').then(function (r) {
+      if (epoch !== authEpoch) return;
+      if (!r || !r.ok) {
+        if (!r || (r.error !== 'bad_token' && r.error !== 'stale_session')) cloudDirty = true;
+        again(!!cloudDirty); return;
+      }
+      var cloud = {};
+      if (r.progress_json) { try { cloud = JSON.parse(r.progress_json) || {}; } catch (e) { cloud = {}; } }
+      var mergedBooks = mergeBooks(REC.books || {}, cloud.books || {});
+      REC = Object.assign({}, cloud, REC, { books: mergedBooks });
+      saveLocal(REC);
+      return MRJ_AUTH.savePack('readers', JSON.stringify(REC)).then(function (s) {
+        if (epoch !== authEpoch) return;
+        if (s && s.ok) { again(false); }
+        else { cloudDirty = true; again(true); }
+      });
+    }).catch(function () {
+      if (epoch !== authEpoch) return;
+      cloudDirty = true; again(true);
+    });
   }
   var lastAuthStudent = '';
   function authTick() {
-    var s = signedStudent();
-    if (!s || s === lastAuthStudent) return;
+    var s = studentScope();
+    if (s === lastAuthStudent) return;
     lastAuthStudent = s;
-    cloudStarted = false;
-    cloudReady = false;
+    authEpoch++;
+    loadToken++;
+    if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; }
+    if (cloudRetry) { clearTimeout(cloudRetry); cloudRetry = null; }
+    cloudWorking = false; cloudStarted = false; cloudLoading = false; cloudReady = false;
+    cloudDirty = false; cloudQueued = false; cloudWaiters = [];
+    var l = local();
+    REC = { books: (l && l.books) || {} };
+    updateOpenButton();
     loadCloudProgress();
-  }
-  function loadCloudProgress(done) {
-    if (cloudStarted) { if (done) done(); return; }
-    cloudStarted = true;
-    function finish() { if (done) done(); }
-    function run() {
-      if (!window.MRJ_AUTH || typeof MRJ_AUTH.loadPack !== 'function') { cloudReady = true; return finish(); }
-      MRJ_AUTH.loadPack('readers').then(function (r) {
-        if (r && r.ok && r.progress_json) {
-          try {
-            var cj = JSON.parse(r.progress_json);
-            if (cj && cj.books) {
-              var l = local();
-              REC = Object.assign({}, cj, { books: mergeBooks(l.books || {}, cj.books || {}) });
-              saveLocal(REC);
-            }
-          } catch (e) {}
-        }
-        cloudReady = true;
-        if (cloudQueued) { cloudQueued = false; cloudPush(); }
-        finish();
-      }).catch(function () { cloudReady = true; finish(); });
-    }
-    if (window.MRJ_AUTH && signedStudent()) return run();
-    var fired = false;
-    function onReady() {
-      if (fired) return; fired = true;
-      document.removeEventListener('mrj-auth-ready', onReady);
-      run();
-    }
-    document.addEventListener('mrj-auth-ready', onReady);
-    setTimeout(function () {
-      if (!fired) { fired = true; document.removeEventListener('mrj-auth-ready', onReady); run(); }
-    }, 1400);
-  }
-  function cloudPush() {
-    if (!window.MRJ_AUTH || typeof MRJ_AUTH.savePack !== 'function') return;
-    if (!cloudReady) { cloudQueued = true; return; }
-    try {
-      var p = MRJ_AUTH.savePack('readers', JSON.stringify(REC));
-      if (p && p.catch) p.catch(function () {});
-    } catch (e) {}
   }
   function bookState() { return (REC.books && REC.books[B.id]) || {}; }
   function rawBookState() { return (REC.books && REC.books[B.id]) || {}; }
   function setState(patch) {
     REC.books = REC.books || {};
     REC.books[B.id] = Object.assign({}, REC.books[B.id] || {}, patch, { seen: Date.now() });
-    saveLocal(REC); cloudPush();
+    saveLocal(REC);
+    var critical = !!(patch.done || patch.done_listen || patch.done_read || patch.done_song || patch.sayDone || patch.heardAll || patch.doneQuiz);
+    cloudPush(critical);
     return REC.books[B.id];
   }
+  function onOnline() {
+    if (!cloudReady && signedStudent()) loadCloudProgress();
+    else if (cloudDirty) { cloudQueued = false; flushCloud(); }
+  }
+  window.addEventListener('online', onOnline);
+  document.addEventListener('mrj-auth-ready', function () {
+    var s = studentScope();
+    if (s !== lastAuthStudent) authTick();
+  });
+  function flushHidden() {
+    if (cloudDirty && cloudReady && signedStudent()) {
+      if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; }
+      flushCloud();
+    }
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flushHidden(); });
+  window.addEventListener('pagehide', flushHidden);
   function scorePost(item, right, total, extra) {
     if (!B) return;
     if (!window.MRJ_SCORES || typeof MRJ_SCORES.post !== 'function') return;
@@ -319,40 +509,68 @@
     });
   }
   function savePos() {
-    try { localStorage.setItem(KEY + 'pos', JSON.stringify({ s: steps[step], p: pi, si: si, at: Date.now() })); } catch (e) {}
+    var pos = { s: steps[step], p: pi, si: si, at: Date.now() };
+    REC.books = REC.books || {};
+    REC.books[B.id] = Object.assign({}, REC.books[B.id] || {}, { pos: pos, seen: Date.now() });
+    saveLocal(REC);
+    try { localStorage.setItem(posKey(), JSON.stringify(pos)); } catch (e) {}
+    cloudPush(false);
   }
   function readPos() {
-    try { return JSON.parse(localStorage.getItem(KEY + 'pos') || '{}') || {}; } catch (e) { return {}; }
+    var b = bookState();
+    if (b && b.pos && b.pos.s) return b.pos;
+    try {
+      var p = JSON.parse(localStorage.getItem(posKey()) || '{}');
+      if (p && p.s) return p;
+    } catch (e) {}
+    if (!studentScope()) {
+      try {
+        var leg = JSON.parse(localStorage.getItem(KEY + 'pos') || '{}');
+        if (leg && leg.s) return leg;
+      } catch (e) {}
+    }
+    return {};
   }
+  function levelIndex(lv) { return LEVEL_ORDER.indexOf(String(lv == null ? '' : lv)); }
+  function flexStart() { return !!(B && levelIndex(B.level) >= levelIndex('K')); }
   function startSpot() {
     var pos = readPos();
     if (st().done) {
-      var qi = steps.indexOf('quiz');
-      return { step: qi > -1 ? qi : 0, page: 0, si: 0 };
+      var q0 = steps.indexOf('quiz');
+      return { step: q0 > -1 ? q0 : 0, page: 0, si: 0 };
     }
-    for (var i = 0; i < steps.length; i++) {
-      var s = steps[i];
-      if (!isStepDone(s)) {
-        if (s === 'say') return { step: i, page: 0, si: Math.max(0, Number(pos.si) || 0) };
-        var p = 0;
-        if ((s === 'listen' || s === 'read' || s === 'song') && pos.s === s) p = Number(pos.p) || 0;
-        p = Math.max(0, Math.min(B.pages.length - 1, p));
-        return { step: i, page: p, si: 0 };
+    var lastDone = -1;
+    for (var j = 0; j < steps.length; j++) { if (isStepDone(steps[j])) lastDone = j; }
+    if (flexStart() && pos && pos.s) {
+      var idx = steps.indexOf(pos.s);
+      if (idx > lastDone && idx > -1 && unlockedTo(idx)) {
+        if (pos.s === 'say') return { step: idx, page: 0, si: Math.max(0, Number(pos.si) || 0) };
+        var pp = 0;
+        if (pos.s === 'listen' || pos.s === 'read' || pos.s === 'song') pp = Number(pos.p) || 0;
+        pp = Math.max(0, Math.min(B.pages.length - 1, pp));
+        return { step: idx, page: pp, si: 0 };
       }
     }
-    var q = steps.indexOf('quiz');
-    return { step: q > -1 ? q : 0, page: 0, si: 0 };
+    var target = lastDone + 1;
+    if (target >= steps.length) {
+      var q1 = steps.indexOf('quiz');
+      return { step: q1 > -1 ? q1 : 0, page: 0, si: 0 };
+    }
+    var s = steps[target];
+    if (s === 'say') return { step: target, page: 0, si: pos.s === s ? Math.max(0, Number(pos.si) || 0) : 0 };
+    var p = 0;
+    if ((s === 'listen' || s === 'read' || s === 'song') && pos.s === s) p = Number(pos.p) || 0;
+    p = Math.max(0, Math.min(B.pages.length - 1, p));
+    return { step: target, page: p, si: 0 };
   }
   function unlockedTo(i) {
-    var st = bookState();
+    if (i < 0 || i >= steps.length) return false;
     if (i <= step) return true;
-    if (!st.done) return i === step + 1 && stepDone();
-    return true;
-  }
-  function stepDone() {
-    if (steps[step] === 'listen') return pi >= B.pages.length - 1 && st().heardAll;
-    if (steps[step] === 'read') return pi >= B.pages.length - 1;
-    return true;
+    if (i === 0) return true;
+    var s = steps[i];
+    if ((s === 'listen' || s === 'read') && flexStart()) return true;
+    if (s === 'read') return isStepDone('listen');
+    return isStepDone(steps[i - 1]);
   }
   function st() { return bookState(); }
 
@@ -973,9 +1191,12 @@
       $('.bcover img').src = asset('cover.jpg');
       $('.bcover .chip').textContent = 'Level ' + B.level;
       $('.bcover h1').textContent = B.title;
-      $('.bcover p').textContent = B.pages.length + ' pages · ' + steps.map(function (s) { return { listen: 'listen', read: 'read', song: 'sing', say: 'speak', quiz: 'quiz' }[s]; }).join(', ');
+      coverSub = B.pages.length + ' pages · ' + steps.map(function (s) { return { listen: 'listen', read: 'read', song: 'sing', say: 'speak', quiz: 'quiz' }[s]; }).join(', ');
+      $('.bcover p').textContent = coverSub;
       $('.back').onclick = function () { location.href = '../../index.html'; };
       $('#open').onclick = function () {
+        if (cloudLoading) return;
+        viewScope = studentScope();
         $('#cover').classList.add('hidden');
         $('#main').classList.remove('hidden');
         var sp = startSpot();
@@ -985,17 +1206,11 @@
       };
       $('#help').onclick = howTo;
       var l0 = local();
-      REC.books = (l0 && l0.books) || {};
-      lastAuthStudent = signedStudent();
-      loadCloudProgress(function () {
-        var l = local();
-        REC.books = mergeBooks(l.books || {}, REC.books || {});
-        var b = bookState();
-        if (b.done) {
-          $('.bcover p').textContent = 'Finished · quiz ' + (b.quiz && b.quiz.last ? b.quiz.last.right + '/' + b.quiz.last.total : '—');
-        }
-      });
-      setInterval(authTick, 1200);
+      REC.books = mergeBooks((l0 && l0.books) || {}, REC.books || {});
+      lastAuthStudent = studentScope();
+      updateOpenButton();
+      loadCloudProgress();
+      setInterval(authTick, 1000);
       window.addEventListener('resize', function () {
         var h = document.querySelector('.text');
         if (h) fitText(h);
