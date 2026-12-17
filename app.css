@@ -214,6 +214,15 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
 .qreview .rch.wrongone{border-color:#e29393;background:#fff0f0;color:#8a1414}
 .qreview .yourtag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:99px;background:#dbeafe;color:#17458f;font-size:11.5px;font-weight:800}
 .qreview .rch.wrongone .yourtag{background:#ffd6d6;color:#8a1414}
+.qreview .rch.rightone{border-color:#7ac99c;background:#e8f8ef;color:#125c3a}
+.qreview .rch.rightone .yourtag{background:#c8f0d9;color:#125c3a}
+.qreview .rq.wrongq{border-color:#e8aaaa}
+.qreview .rq.rightq{border-color:#a8dcc0}
+.qreview .qtag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:99px;font-family:system-ui,sans-serif;font-size:11.5px;font-weight:800;vertical-align:middle}
+.qreview .qtag.bad{background:#ffd6d6;color:#8a1414}
+.qreview .qtag.good{background:#c8f0d9;color:#125c3a}
+.qwronglist{margin:6px 0 4px;color:#8a1414;font-size:16px}
+.qrevhead{font-weight:800;color:#203040;font-size:15px;margin:14px 0 0;text-align:left;max-width:660px;margin-left:auto;margin-right:auto}
 #confetti{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:99}
 
 /* ---------- full-screen library and player on computers (Jay 2026-12-15) ---------- */

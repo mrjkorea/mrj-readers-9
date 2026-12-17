@@ -977,7 +977,7 @@
     document.body.dataset.step = 'quiz';
     var info = quizInfo();
     if (quizActive) return renderQuiz();
-    if (info.qz.perfect || info.attempts.length >= 3) return renderQuizResult(info.qz, info.attempts);
+    if (info.attempts.length) return renderQuizResult(info.qz, info.attempts);
     qi = 0; answers = []; quizActive = true; quizHint = '';
     renderQuiz();
   }
@@ -1133,18 +1133,19 @@
     }).join('');
     return '<div class="qhistory"><div class="qht">Tries used: ' + attempts.length + ' of 3</div><ul>' + rows + '</ul></div>';
   }
-  function reviewHtml(attempt, list, markWrong) {
+  function reviewHtml(attempt, list) {
     var html = '<div class="qreview">';
     list.forEach(function (i) {
       var q = B.quiz[i];
       var chosen = attempt.answers[i];
-      html += '<div class="rq"><div class="rqh">Question ' + (i + 1) + ': ' + esc(q.q) + '</div>';
+      var qWrong = attempt.wrong.indexOf(i) > -1;
+      html += '<div class="rq' + (qWrong ? ' wrongq' : ' rightq') + '"><div class="rqh">Question ' + (i + 1) + ': ' + esc(q.q) +
+        ' <span class="qtag ' + (qWrong ? 'bad' : 'good') + '">' + (qWrong ? 'Wrong' : 'Correct') + '</span></div>';
       q.o.forEach(function (opt, k) {
         var isChosen = chosen === k;
-        var isWrong = markWrong && attempt.wrong.indexOf(i) > -1 && isChosen;
-        html += '<div class="rch' + (isChosen ? ' chosen' : '') + (isWrong ? ' wrongone' : '') + '">' +
+        html += '<div class="rch' + (isChosen ? (qWrong ? ' chosen wrongone' : ' chosen rightone') : '') + '">' +
           String.fromCharCode(65 + k) + '. ' + esc(opt) +
-          (isChosen ? ' <span class="yourtag">Your choice</span>' : '') + '</div>';
+          (isChosen ? ' <span class="yourtag">Your choice · ' + (qWrong ? 'Wrong' : 'Correct') + '</span>' : '') + '</div>';
       });
       html += '</div>';
     });
@@ -1220,17 +1221,14 @@
         '<p class="hint">You got every question right.</p>';
       setTimeout(celebrate, 120);
     } else {
-      html += '<h2>You got ' + wrongN + ' wrong.</h2>';
-      if (attempts.length === 1) {
-        html += '<p class="hint">Tap the button to see the choices again.</p>' +
-          '<button class="b wrongcount" id="showchoices">' + wrongN + ' wrong · See the choices ▶</button>' +
-          '<div id="choicesbox" class="hidden"></div>';
-      } else {
-        var list = at.wrong.slice();
-        html += '<p class="hint">Here is what you got wrong. The answers are not shown.</p>' +
-          reviewHtml(at, list, true);
-      }
+      html += '<h2>You got ' + wrongN + ' wrong.</h2>' +
+        '<p class="qwronglist"><b>Wrong question numbers: ' +
+        at.wrong.map(function (i) { return i + 1; }).join(', ') + '</b></p>' +
+        '<p class="hint">Below are all the questions and the answers you chose. The correct answers are not shown.</p>';
     }
+    var allIdx = B.quiz.map(function (_, i) { return i; });
+    html += '<div class="qrevhead">All questions and your answers</div>';
+    html += reviewHtml(at, allIdx);
     html += attemptsHistory(attempts);
     if (at.perfect) {
       html += '<button class="b primary wide" id="backshelf">Back to the shelf</button>';
@@ -1246,15 +1244,6 @@
     $('#backshelf', c).onclick = function () { location.href = '../../index.html'; };
     var rb = $('#retry', c);
     if (rb) rb.onclick = function () { qi = 0; answers = []; quizActive = true; quizHint = ''; renderQuiz(); };
-    var sb = $('#showchoices', c);
-    if (sb) sb.onclick = function () {
-      var box = $('#choicesbox', c);
-      if (!box.innerHTML) box.innerHTML = reviewHtml(at, B.quiz.map(function (_, i) { return i; }), false);
-      box.classList.toggle('hidden');
-      sb.textContent = box.classList.contains('hidden')
-        ? (wrongN + ' wrong · See the choices ▶')
-        : (wrongN + ' wrong · Hide the choices ▼');
-    };
   }
 
   function endPages(which) {
@@ -1284,7 +1273,7 @@
       read: earlyReadGate() ? '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. Highlight every word on the page to go on.' : '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it.',
       song: '<b>Song.</b> Sing along if you want. It is optional.',
       say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
-      quiz: '<b>Quiz.</b> Use the numbers at the top to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. A perfect score is a celebration. After a try you only see how many you got wrong, not the answers.'
+      quiz: '<b>Quiz.</b> Use the numbers at the top to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. After you finish, you can review every question and the answers you chose, and see which ones were wrong. The correct answers are never shown.'
     };
     var items = steps.map(function (s) { return '<li>' + desc[s] + '</li>'; }).join('');
     var d = el('div', 'sheet');
