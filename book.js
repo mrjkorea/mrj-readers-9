@@ -9,6 +9,7 @@
   var TIMINGS_BASE = 'https://mrjkorea.github.io/mrj-readers/timings/';
   var readGateUpdate = null;
   var qi = 0, answers = [], quizActive = false, quizHint = '';
+  var quizAudioGen = 0, quizAudioTimer = null;
   var sayLines = [], si = 0, sayScores = {}, rec = null, chunks = [];
   var BOOK_ID = String(window.BOOK_ID || '');
   var KEY = 'rdr:' + BOOK_ID + ':';
@@ -324,8 +325,12 @@
     for (var k = 0; k < ws.length; k++) ws[k].classList.remove('now');
   }
   function stopAudio() {
+    quizAudioGen++;
+    if (quizAudioTimer) { clearTimeout(quizAudioTimer); quizAudioTimer = null; }
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (audio) { try { audio.pause(); } catch (e) {} audio.onended = null; audio.ontimeupdate = null; audio.onloadedmetadata = null; audio.onerror = null; audio = null; }
+    var pl = document.querySelectorAll('.qreview .rq.playing');
+    for (var z = 0; z < pl.length; z++) pl[z].classList.remove('playing');
     clearHighlight();
   }
   function speak(txt) {
@@ -1123,7 +1128,7 @@
         wrong_questions: wrong.map(function (i) { return i + 1; }), perfect: perfect
       }
     });
-    renderQuizResult(qz, attempts);
+    renderQuizResult(qz, attempts, true);
   }
   function attemptsHistory(attempts) {
     if (!attempts.length) return '';
@@ -1139,7 +1144,7 @@
       var q = B.quiz[i];
       var chosen = attempt.answers[i];
       var qWrong = attempt.wrong.indexOf(i) > -1;
-      html += '<div class="rq' + (qWrong ? ' wrongq' : ' rightq') + '"><div class="rqh">Question ' + (i + 1) + ': ' + esc(q.q) +
+      html += '<div class="rq' + (qWrong ? ' wrongq' : ' rightq') + '" data-q="' + i + '"><div class="rqh">Question ' + (i + 1) + ': ' + esc(q.q) +
         ' <span class="qtag ' + (qWrong ? 'bad' : 'good') + '">' + (qWrong ? 'Wrong' : 'Correct') + '</span></div>';
       q.o.forEach(function (opt, k) {
         var isChosen = chosen === k;
@@ -1209,7 +1214,52 @@
       requestAnimationFrame(frame);
     } catch (e) {}
   }
-  function renderQuizResult(qz, attempts) {
+  function markReviewPlaying(idx) {
+    var boxes = document.querySelectorAll('.qreview .rq');
+    for (var k = 0; k < boxes.length; k++) {
+      var on = Number(boxes[k].getAttribute('data-q')) === idx;
+      boxes[k].classList.toggle('playing', on);
+      if (on) {
+        var box = boxes[k].closest ? boxes[k].closest('.qreview') : null;
+        if (box) {
+          var top = boxes[k].offsetTop - 10;
+          var bot = boxes[k].offsetTop + boxes[k].offsetHeight + 10;
+          if (top < box.scrollTop) box.scrollTop = top;
+          else if (bot > box.scrollTop + box.clientHeight) box.scrollTop = bot - box.clientHeight;
+        }
+      }
+    }
+  }
+  function playReviewAudio(startIdx) {
+    stopAudio();
+    if (!B || !B.quiz || !B.quiz.length) return;
+    var idx = Math.max(0, Number(startIdx) || 0);
+    if (idx >= B.quiz.length) idx = 0;
+    var gen = quizAudioGen;
+    function step() {
+      if (gen !== quizAudioGen) return;
+      markReviewPlaying(idx);
+      var a = new Audio(asset('q' + (idx + 1) + '.mp3'));
+      audio = a;
+      function next(err) {
+        if (gen !== quizAudioGen) return;
+        if (idx < B.quiz.length - 1) {
+          idx++;
+          quizAudioTimer = setTimeout(step, err ? 120 : 350);
+        } else {
+          markReviewPlaying(-1);
+        }
+      }
+      a.onended = function () { next(false); };
+      a.onerror = function () { next(true); };
+      var pr = a.play();
+      if (pr && pr.catch) pr.catch(function () {
+        if (gen === quizAudioGen) markReviewPlaying(-1);
+      });
+    }
+    step();
+  }
+  function renderQuizResult(qz, attempts, autoPlay) {
     quizActive = false;
     var at = qz.last || attempts[attempts.length - 1];
     if (!at) { qi = 0; answers = []; quizActive = true; return renderQuiz(); }
@@ -1227,6 +1277,7 @@
         '<p class="hint">Below are all the questions and the answers you chose. The correct answers are not shown.</p>';
     }
     var allIdx = B.quiz.map(function (_, i) { return i; });
+    html += '<button class="b wide" id="hearreplay">🔊 Hear all questions and answers again</button>';
     html += '<div class="qrevhead">All questions and your answers</div>';
     html += reviewHtml(at, allIdx);
     html += attemptsHistory(attempts);
@@ -1243,7 +1294,10 @@
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
     $('#backshelf', c).onclick = function () { location.href = '../../index.html'; };
     var rb = $('#retry', c);
-    if (rb) rb.onclick = function () { qi = 0; answers = []; quizActive = true; quizHint = ''; renderQuiz(); };
+    if (rb) rb.onclick = function () { stopAudio(); qi = 0; answers = []; quizActive = true; quizHint = ''; renderQuiz(); };
+    var hr = $('#hearreplay', c);
+    if (hr) hr.onclick = function () { playReviewAudio(0); };
+    if (autoPlay) playReviewAudio(0);
   }
 
   function endPages(which) {
@@ -1269,11 +1323,11 @@
   /* ---------- how to ---------- */
   function howTo() {
     var desc = {
-      listen: '<b>Listen.</b> Listen to each page. Tap Listen again as often as you like.',
-      read: earlyReadGate() ? '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. Highlight every word on the page to go on.' : '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it.',
+      listen: '<b>Listen.</b> Listen to each page. Tap Listen again as often as you like. The right arrow key goes to the next page and the left arrow key goes back.',
+      read: earlyReadGate() ? '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. Highlight every word on the page to go on. The right arrow key goes to the next page and the left arrow key goes back.' : '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. The right arrow key goes to the next page and the left arrow key goes back.',
       song: '<b>Song.</b> Sing along if you want. It is optional.',
       say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
-      quiz: '<b>Quiz.</b> Use the numbers at the top to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. After you finish, you can review every question and the answers you chose, and see which ones were wrong. The correct answers are never shown.'
+      quiz: '<b>Quiz.</b> Use the numbers at the top or the left and right arrow keys to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. After you finish, it reads all the questions and answers aloud, and you can hear them again or review every question and the answers you chose. The correct answers are never shown.'
     };
     var items = steps.map(function (s) { return '<li>' + desc[s] + '</li>'; }).join('');
     var d = el('div', 'sheet');
@@ -1282,6 +1336,35 @@
     document.body.appendChild(d);
     $('.x', d).onclick = function () { d.remove(); };
     d.onclick = function (e) { if (e.target === d) d.remove(); };
+  }
+
+  /* ---------- keyboard arrow navigation ---------- */
+  function arrowNav(e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (document.querySelector('.sheet')) return;
+    var main = document.getElementById('main');
+    if (!main || main.classList.contains('hidden')) return;
+    var dir = e.key === 'ArrowRight' ? 1 : -1;
+    var cur = document.body.dataset.step;
+    if (cur === 'quiz') {
+      if (!quizActive || !B || !B.quiz || !B.quiz.length) return;
+      var nq = qi + dir;
+      if (nq < 0 || nq >= B.quiz.length) return;
+      e.preventDefault();
+      quizHint = '';
+      stopAudio();
+      renderQuiz(nq);
+      return;
+    }
+    if (cur === 'read' || cur === 'listen') {
+      var btn = document.getElementById(dir > 0 ? 'next' : 'prev');
+      if (!btn || btn.disabled) return;
+      e.preventDefault();
+      btn.click();
+    }
   }
 
   /* ---------- boot ---------- */
@@ -1318,6 +1401,7 @@
       updateOpenButton();
       loadCloudProgress();
       setInterval(authTick, 1000);
+      document.addEventListener('keydown', arrowNav);
       window.addEventListener('resize', function () {
         var h = document.querySelector('.text');
         if (h) fitText(h);
