@@ -9,6 +9,7 @@
   var TIMINGS_BASE = 'https://mrjkorea.github.io/mrj-readers/timings/';
   var readGateUpdate = null;
   var qi = 0, answers = [], quizActive = false, quizHint = '';
+  var reviewAttempt = null, reviewIdx = 0;
   var quizAudioGen = 0, quizAudioTimer = null;
   var sayLines = [], si = 0, sayScores = {}, rec = null, chunks = [];
   var BOOK_ID = String(window.BOOK_ID || '');
@@ -329,7 +330,7 @@
     if (quizAudioTimer) { clearTimeout(quizAudioTimer); quizAudioTimer = null; }
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (audio) { try { audio.pause(); } catch (e) {} audio.onended = null; audio.ontimeupdate = null; audio.onloadedmetadata = null; audio.onerror = null; audio = null; }
-    var pl = document.querySelectorAll('.qreview .rq.playing');
+    var pl = document.querySelectorAll('.qreview .rq.playing, .rvnav button.playing');
     for (var z = 0; z < pl.length; z++) pl[z].classList.remove('playing');
     clearHighlight();
   }
@@ -1138,23 +1139,40 @@
     }).join('');
     return '<div class="qhistory"><div class="qht">Tries used: ' + attempts.length + ' of 3</div><ul>' + rows + '</ul></div>';
   }
-  function reviewHtml(attempt, list) {
-    var html = '<div class="qreview">';
-    list.forEach(function (i) {
-      var q = B.quiz[i];
-      var chosen = attempt.answers[i];
-      var qWrong = attempt.wrong.indexOf(i) > -1;
-      html += '<div class="rq' + (qWrong ? ' wrongq' : ' rightq') + '" data-q="' + i + '"><div class="rqh">Question ' + (i + 1) + ': ' + esc(q.q) +
-        ' <span class="qtag ' + (qWrong ? 'bad' : 'good') + '">' + (qWrong ? 'Wrong' : 'Correct') + '</span></div>';
-      q.o.forEach(function (opt, k) {
-        var isChosen = chosen === k;
-        html += '<div class="rch' + (isChosen ? (qWrong ? ' chosen wrongone' : ' chosen rightone') : '') + '">' +
-          String.fromCharCode(65 + k) + '. ' + esc(opt) +
-          (isChosen ? ' <span class="yourtag">Your choice · ' + (qWrong ? 'Wrong' : 'Correct') + '</span>' : '') + '</div>';
-      });
-      html += '</div>';
+  function reviewQuestionHtml(attempt, i) {
+    var q = B.quiz[i];
+    var chosen = attempt.answers[i];
+    var qWrong = attempt.wrong.indexOf(i) > -1;
+    var html = '<div class="rvq" data-q="' + i + '"><div class="rvqhead"><span class="rvqnum">Question ' + (i + 1) + '</span>' +
+      '<span class="qtag ' + (qWrong ? 'bad' : 'good') + '">' + (qWrong ? 'Wrong' : 'Correct') + '</span></div>' +
+      '<p class="q">' + esc(q.q) + '</p><div class="ropts">';
+    q.o.forEach(function (opt, k) {
+      var isChosen = chosen === k;
+      html += '<div class="ropt' + (isChosen ? (qWrong ? ' chosen wrongone' : ' chosen rightone') : '') + '">' +
+        '<span class="olet">' + String.fromCharCode(65 + k) + '</span>' +
+        '<span class="otxt">' + esc(opt) + '</span>' +
+        (isChosen ? '<span class="yourtag">Your choice · ' + (qWrong ? 'Wrong' : 'Correct') + '</span>' : '') + '</div>';
     });
-    return html + '</div>';
+    return html + '</div></div>';
+  }
+  function showReviewQuestion(i) {
+    if (!reviewAttempt || !B || !B.quiz || !B.quiz.length) return;
+    i = Number(i); if (isNaN(i)) i = 0;
+    reviewIdx = Math.max(0, Math.min(B.quiz.length - 1, i));
+    var fit = $('#qfit');
+    if (!fit) return;
+    fit.innerHTML = reviewQuestionHtml(reviewAttempt, reviewIdx);
+    var nav = $('#rvnav');
+    if (nav) {
+      Array.prototype.forEach.call(nav.children, function (b, k) {
+        b.classList.toggle('on', k === reviewIdx);
+        b.setAttribute('aria-selected', k === reviewIdx ? 'true' : 'false');
+        if (k === reviewIdx) b.setAttribute('aria-current', 'true');
+        else b.removeAttribute('aria-current');
+      });
+    }
+    fitQuiz();
+    if (window.requestAnimationFrame) requestAnimationFrame(fitQuiz);
   }
   function celebrate() {
     try {
@@ -1215,20 +1233,9 @@
     } catch (e) {}
   }
   function markReviewPlaying(idx) {
-    var boxes = document.querySelectorAll('.qreview .rq');
-    for (var k = 0; k < boxes.length; k++) {
-      var on = Number(boxes[k].getAttribute('data-q')) === idx;
-      boxes[k].classList.toggle('playing', on);
-      if (on) {
-        var box = boxes[k].closest ? boxes[k].closest('.qreview') : null;
-        if (box) {
-          var top = boxes[k].offsetTop - 10;
-          var bot = boxes[k].offsetTop + boxes[k].offsetHeight + 10;
-          if (top < box.scrollTop) box.scrollTop = top;
-          else if (bot > box.scrollTop + box.clientHeight) box.scrollTop = bot - box.clientHeight;
-        }
-      }
-    }
+    var btns = document.querySelectorAll('#rvnav button');
+    for (var k = 0; k < btns.length; k++) btns[k].classList.toggle('playing', k === idx);
+    if (idx >= 0 && reviewAttempt) showReviewQuestion(idx);
   }
   function playReviewAudio(startIdx) {
     stopAudio();
@@ -1263,40 +1270,51 @@
     quizActive = false;
     var at = qz.last || attempts[attempts.length - 1];
     if (!at) { qi = 0; answers = []; quizActive = true; return renderQuiz(); }
+    reviewAttempt = at; reviewIdx = 0;
     var wrongN = at.total - at.right;
-    var c = el('div', 'card finish quizresult step-quiz');
+    var c = el('div', 'card finish quizresult review step-quiz');
     var html = '';
     if (at.perfect) {
-      html += '<div class="cup">🎉</div><h2>Perfect! ' + at.right + ' out of ' + at.total + '</h2>' +
-        '<p class="hint">You got every question right.</p>';
+      html += '<div class="rvhead"><div class="rvscore"><div class="cup">🎉</div><h2>Perfect! ' + at.right + ' out of ' + at.total + '</h2>' +
+        '<p class="hint">You got every question right. Tap a number to see that question and your answer.</p></div>' +
+        '<div class="rvtries">Tries used: ' + attempts.length + ' of 3</div></div>';
       setTimeout(celebrate, 120);
     } else {
-      html += '<h2>You got ' + wrongN + ' wrong.</h2>' +
-        '<p class="qwronglist"><b>Wrong question numbers: ' +
-        at.wrong.map(function (i) { return i + 1; }).join(', ') + '</b></p>' +
-        '<p class="hint">Below are all the questions and the answers you chose. The correct answers are not shown.</p>';
+      html += '<div class="rvhead"><div class="rvscore"><h2>You got ' + wrongN + ' wrong.</h2>' +
+        '<p class="qwronglist">Wrong question numbers: <b>' + at.wrong.map(function (i) { return i + 1; }).join(', ') + '</b></p>' +
+        '<p class="hint">Tap a number to see that question and your answer. Correct answers are never shown.</p></div>' +
+        '<div class="rvtries">Tries used: ' + attempts.length + ' of 3</div></div>';
     }
-    var allIdx = B.quiz.map(function (_, i) { return i; });
-    html += '<button class="b wide" id="hearreplay">🔊 Hear all questions and answers again</button>';
-    html += '<div class="qrevhead">All questions and your answers</div>';
-    html += reviewHtml(at, allIdx);
-    html += attemptsHistory(attempts);
+    html += '<div class="rvnav" id="rvnav" role="tablist" aria-label="All quiz questions">';
+    for (var i = 0; i < B.quiz.length; i++) {
+      var iw = at.wrong.indexOf(i) > -1;
+      html += '<button type="button" role="tab" class="' + (iw ? 'bad' : 'good') + '" aria-label="Question ' + (i + 1) + ', ' + (iw ? 'wrong' : 'correct') + '">' + (i + 1) + '</button>';
+    }
+    html += '</div>';
+    html += '<div class="qstage rvstage" id="qstage"><div class="qfit rvfit" id="qfit"></div></div>';
+    html += '<div class="rvbar"><button class="b" id="hearreplay">🔊 Hear all questions and answers again</button>';
     if (at.perfect) {
-      html += '<button class="b primary wide" id="backshelf">Back to the shelf</button>';
+      html += '<button class="b primary" id="backshelf">Back to the shelf</button>';
     } else if (attempts.length < 3) {
-      html += '<button class="b primary wide" id="retry">Try again · try ' + (attempts.length + 1) + ' of 3 ▶</button>' +
-        '<button class="b wide" id="backshelf" style="margin-top:8px">Back to the shelf</button>';
+      html += '<button class="b primary" id="retry">Try again · try ' + (attempts.length + 1) + ' of 3 ▶</button>' +
+        '<button class="b" id="backshelf">Back to the shelf</button>';
     } else {
-      html += '<p class="hint">You have used all 3 tries.</p>' +
-        '<button class="b primary wide" id="backshelf">Back to the shelf</button>';
+      html += '<span class="rvused">You have used all 3 tries.</span>' +
+        '<button class="b primary" id="backshelf">Back to the shelf</button>';
     }
+    html += '</div>';
     c.innerHTML = html;
     $('#stage').innerHTML = ''; $('#stage').appendChild(c);
-    $('#backshelf', c).onclick = function () { location.href = '../../index.html'; };
+    var rvnav = $('#rvnav', c);
+    Array.prototype.forEach.call(rvnav.children, function (b, k) {
+      b.onclick = function () { stopAudio(); showReviewQuestion(k); };
+    });
+    showReviewQuestion(0);
+    $('#backshelf', c).onclick = function () { reviewAttempt = null; location.href = '../../index.html'; };
     var rb = $('#retry', c);
-    if (rb) rb.onclick = function () { stopAudio(); qi = 0; answers = []; quizActive = true; quizHint = ''; renderQuiz(); };
+    if (rb) rb.onclick = function () { stopAudio(); reviewAttempt = null; qi = 0; answers = []; quizActive = true; quizHint = ''; renderQuiz(); };
     var hr = $('#hearreplay', c);
-    if (hr) hr.onclick = function () { playReviewAudio(0); };
+    if (hr) hr.onclick = function () { stopAudio(); playReviewAudio(0); };
     if (autoPlay) playReviewAudio(0);
   }
 
@@ -1327,7 +1345,7 @@
       read: earlyReadGate() ? '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. Highlight every word on the page to go on. The right arrow key goes to the next page and the left arrow key goes back.' : '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. The right arrow key goes to the next page and the left arrow key goes back.',
       song: '<b>Song.</b> Sing along if you want. It is optional.',
       say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
-      quiz: '<b>Quiz.</b> Use the numbers at the top or the left and right arrow keys to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. After you finish, it reads all the questions and answers aloud, and you can hear them again or review every question and the answers you chose. The correct answers are never shown.'
+      quiz: '<b>Quiz.</b> Use the numbers at the top or the left and right arrow keys to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. After you finish, the numbers at the top turn green for right and red for wrong, and you can tap any number or use the arrow keys to see that one question and the answer you chose, nice and big. The correct answers are never shown.'
     };
     var items = steps.map(function (s) { return '<li>' + desc[s] + '</li>'; }).join('');
     var d = el('div', 'sheet');
@@ -1350,13 +1368,23 @@
     var dir = e.key === 'ArrowRight' ? 1 : -1;
     var cur = document.body.dataset.step;
     if (cur === 'quiz') {
-      if (!quizActive || !B || !B.quiz || !B.quiz.length) return;
-      var nq = qi + dir;
-      if (nq < 0 || nq >= B.quiz.length) return;
-      e.preventDefault();
-      quizHint = '';
-      stopAudio();
-      renderQuiz(nq);
+      if (!B || !B.quiz || !B.quiz.length) return;
+      if (quizActive) {
+        var nq = qi + dir;
+        if (nq < 0 || nq >= B.quiz.length) return;
+        e.preventDefault();
+        quizHint = '';
+        stopAudio();
+        renderQuiz(nq);
+        return;
+      }
+      if (reviewAttempt) {
+        var nr = reviewIdx + dir;
+        if (nr < 0 || nr >= B.quiz.length) return;
+        e.preventDefault();
+        stopAudio();
+        showReviewQuestion(nr);
+      }
       return;
     }
     if (cur === 'read' || cur === 'listen') {

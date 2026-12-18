@@ -323,3 +323,71 @@ body{background:linear-gradient(160deg,#fff4df 0%,#eef6ff 38%,#f1fbf4 72%,#fff1e
   .leveltab .lt-count{font-size:13px}
   .donebadge{font-size:12px;padding:6px 10px;top:9px;right:9px}
 }
+
+/* ---------- quiz result: big colour-coded question numbers + one-question viewer (Jay 2026-12-18) ---------- */
+.quizresult.review{display:flex;flex-direction:column;height:calc(100dvh - 92px);min-height:360px;overflow:hidden;padding:12px 14px 14px}
+.rvhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex:0 0 auto}
+.rvscore{min-width:0}
+.quizresult.review h2{font-size:clamp(24px,4.6vw,34px);margin:0 0 4px;line-height:1.12}
+.quizresult.review .cup{font-size:40px;line-height:1;margin-bottom:2px}
+.rvtries{flex:0 0 auto;font-size:12.5px;font-weight:800;color:var(--mut);background:#f2f6f9;border:1px solid var(--line);border-radius:99px;padding:4px 10px;white-space:nowrap;margin-top:4px}
+.quizresult.review .qwronglist{margin:4px 0 2px;color:#a51d1d;font-size:clamp(20px,3vw,30px);font-weight:900;line-height:1.18}
+.quizresult.review .qwronglist b{font-size:1.35em;letter-spacing:.04em;color:#c81e1e;white-space:nowrap}
+.quizresult.review .hint{text-align:left;font-size:13px;margin:2px 0 0}
+.rvnav{display:flex;flex-wrap:wrap;gap:7px;padding:8px 0 6px;flex:0 0 auto}
+.rvnav button{min-width:50px;height:50px;padding:0 10px;border-radius:12px;border:3px solid;font-size:26px;font-weight:900;line-height:1;font-family:Georgia,"Iowan Old Style",serif;transition:box-shadow .12s,transform .12s}
+.rvnav button.good{background:#e6f7ee;border-color:#2b9b66;color:#0f5f3b}
+.rvnav button.bad{background:#ffecec;border-color:#d94646;color:#a51d1d}
+.rvnav button.on{box-shadow:0 0 0 4px #203040;transform:translateY(-1px)}
+.rvnav button.playing{box-shadow:0 0 0 4px #4d7dff}
+.rvnav button:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+.rvstage{flex:1 1 0;min-height:0;overflow:hidden;display:flex;align-items:stretch;padding:2px 0 4px}
+.rvfit{width:100%;max-height:100%;min-height:0;overflow-y:hidden;display:flex;flex-direction:column;justify-content:flex-start;line-height:1.3;text-align:left}
+.rvfit .rvqhead{display:flex;align-items:center;gap:8px;margin:0 0 .45em;font-family:system-ui,sans-serif}
+.rvfit .rvqnum{font-weight:900;font-size:.62em;letter-spacing:.04em;text-transform:uppercase;color:#52667a}
+.rvfit .qtag{display:inline-block;padding:.12em .55em;border-radius:99px;font-size:.55em;font-weight:900}
+.rvfit .qtag.bad{background:#ffd6d6;color:#8a1414}
+.rvfit .qtag.good{background:#c8f0d9;color:#125c3a}
+.rvfit .q{font-size:1em;font-weight:700;line-height:1.28;font-family:Georgia,"Iowan Old Style",serif;margin:0 0 .55em}
+.rvfit .ropts{display:flex;flex-direction:column;gap:.45em}
+.rvfit .ropt{display:flex;align-items:center;gap:.55em;font-size:.86em;line-height:1.3;padding:.62em .8em;border-radius:.5em;color:var(--ink);background:#fff;border:1px solid var(--line);border-left:5px solid #cfd8e2}
+.rvfit .ropt .olet{flex:0 0 auto;width:1.45em;height:1.45em;border-radius:50%;background:#eef2f6;color:#52667a;font-weight:900;font-family:system-ui,sans-serif;font-size:.85em;display:inline-flex;align-items:center;justify-content:center}
+.rvfit .ropt .otxt{flex:1 1 auto;min-width:0}
+.rvfit .ropt.chosen.wrongone{background:#fff0f0;border-color:#e04b4b;border-left-color:#c93434}
+.rvfit .ropt.chosen.wrongone .olet{background:#d64545;color:#fff}
+.rvfit .ropt.chosen.rightone{background:#e8f8ef;border-color:#4eb37f;border-left-color:#1f9d63}
+.rvfit .ropt.chosen.rightone .olet{background:#1f9d63;color:#fff}
+.rvfit .yourtag{flex:0 0 auto;display:inline-block;padding:.1em .6em;border-radius:99px;font-family:system-ui,sans-serif;font-size:.62em;font-weight:900;white-space:nowrap}
+.rvfit .ropt.wrongone .yourtag{background:#ffd6d6;color:#8a1414}
+.rvfit .ropt.rightone .yourtag{background:#c8f0d9;color:#125c3a}
+.rvbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:0 0 auto;padding:8px 0 0;border-top:1px solid var(--line);margin-top:6px}
+.rvbar .b{flex:1 1 180px;margin:0;padding:10px 12px;font-size:14px;white-space:normal}
+.rvbar .b.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.rvused{flex:1 1 100%;text-align:center;font-size:12.5px;color:var(--mut);font-weight:700}
+@media (min-width:900px){
+  .quizresult.review{height:calc(100dvh - 130px);padding:clamp(18px,2vw,30px) clamp(22px,5vw,100px) clamp(16px,2vw,26px)}
+  .quizresult.review h2{font-size:clamp(28px,3vw,44px)}
+  .quizresult.review .cup{font-size:52px}
+  .quizresult.review .hint{font-size:15px}
+  .rvnav{gap:10px;padding:10px 0 8px}
+  .rvnav button{min-width:68px;height:68px;font-size:clamp(30px,2.6vw,42px);border-radius:15px;padding:0 14px}
+  .rvbar .b{flex:0 1 auto;padding:11px 18px;font-size:clamp(15px,1.1vw,18px);border-radius:12px}
+}
+@media (max-width:480px){
+  .quizresult.review{padding:9px 10px 10px;height:calc(100dvh - 78px)}
+  .quizresult.review h2{font-size:21px;margin-bottom:2px}
+  .quizresult.review .cup{font-size:32px}
+  .rvtries{font-size:10.5px;padding:2px 7px;margin-top:1px}
+  .quizresult.review .qwronglist{font-size:16.5px;line-height:1.15;margin:2px 0 1px}
+  .quizresult.review .qwronglist b{font-size:1.18em;letter-spacing:.02em}
+  .quizresult.review .hint{font-size:10.5px;line-height:1.25;margin:1px 0 0}
+  .rvnav{gap:5px;padding:5px 0 4px}
+  .rvnav button{min-width:42px;height:42px;font-size:21px;border-width:2.5px;border-radius:10px;padding:0 6px}
+  .rvfit .rvqhead{margin-bottom:.3em}
+  .rvfit .ropt{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:.3em .45em;font-size:.84em;padding:.55em .65em}
+  .rvfit .ropt .olet{grid-column:1;grid-row:1 / span 2}
+  .rvfit .ropt .otxt{grid-column:2;grid-row:1}
+  .rvfit .ropt .yourtag{grid-column:2;grid-row:2;justify-self:start;font-size:.58em;padding:.1em .45em}
+  .rvbar{gap:5px;padding-top:6px;margin-top:4px}
+  .rvbar .b{flex:1 1 120px;padding:7px 8px;font-size:12px;line-height:1.15;min-height:0}
+}
