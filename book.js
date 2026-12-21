@@ -22,6 +22,9 @@
   var cloudDirty = false, cloudWorking = false, cloudTimer = null, cloudRetry = null;
   var loadToken = 0, authEpoch = 0, cloudWaiters = [], viewScope = '';
   var coverSub = '';
+  var lastCloudPack = null, lastPackAt = 0;
+  var quizSubmitting = false;
+  var PACK_FRESH_MS = 6 * 60 * 60 * 1000;
 
   /* ---------- storage and the one MRJ sign-in score book ---------- */
   function signedStudent() {
@@ -101,12 +104,38 @@
     Object.keys(b.sayScores || {}).forEach(function (k) { keysSs[k] = 1; });
     Object.keys(keysSs).forEach(function (k) { ss[k] = Math.max(Number((a.sayScores || {})[k]) || 0, Number((b.sayScores || {})[k]) || 0); });
     if (Object.keys(ss).length) out.sayScores = ss;
+    var words = mergeMapOr(a.readWords, b.readWords);
+    if (Object.keys(words).length) out.readWords = words;
     if (a.quiz || b.quiz) out.quiz = mergeQuiz(a.quiz, b.quiz);
     var pa = a.pos, pb = b.pos;
     if (pa && pb) out.pos = (Number(pa.at) || 0) >= (Number(pb.at) || 0) ? pa : pb;
     else if (pa || pb) out.pos = pa || pb;
     out.seen = Math.max(as, bs);
+    out.doneQuiz = !!(out.doneQuiz || quizCompleteState(out));
+    if (out.doneQuiz) out.done = true;
+    else if (out.quiz && ((out.quiz.attempts && out.quiz.attempts.length) || out.quiz.last)) out.done = false;
     return out;
+  }
+  function quizCompleteState(x) {
+    if (!x) return false;
+    if (x.doneQuiz) return true;
+    var qz = x.quiz || {};
+    if (qz.perfect) return true;
+    var n = Array.isArray(qz.attempts) ? qz.attempts.length : (Number(qz.attemptsCount) || 0);
+    return n >= 3;
+  }
+  function bookComplete(x) {
+    if (!x) return false;
+    if (quizCompleteState(x)) return true;
+    if (x.quiz && ((x.quiz.attempts && x.quiz.attempts.length) || x.quiz.last)) return false;
+    return !!x.done;
+  }
+  function packFresh() {
+    return !!(lastCloudPack && lastPackAt && (Date.now() - lastPackAt) < PACK_FRESH_MS);
+  }
+  function rememberPack(pack) {
+    lastCloudPack = pack || lastCloudPack;
+    lastPackAt = Date.now();
   }
   function mergeBooks(a, b) {
     a = a || {}; b = b || {};
@@ -119,14 +148,13 @@
   function updateOpenButton() {
     var btn = document.getElementById('open');
     if (!btn) return;
-    var busy = cloudLoading;
-    btn.disabled = busy;
-    btn.textContent = busy ? 'Loading your progress…' : 'Open the book ▶';
+    btn.disabled = false;
+    btn.textContent = 'Open the book ▶';
     if (!B) return;
     var p = document.querySelector('.bcover p');
     if (p) {
       var b = bookState();
-      if (b.done) p.textContent = 'Finished · quiz ' + (b.quiz && b.quiz.last ? b.quiz.last.right + '/' + b.quiz.last.total : '—');
+      if (bookComplete(b)) p.textContent = 'Finished · quiz ' + (b.quiz && b.quiz.last ? b.quiz.last.right + '/' + b.quiz.last.total : '—');
       else if (coverSub) p.textContent = coverSub;
     }
   }
@@ -138,22 +166,22 @@
     updateOpenButton();
     if (!B || !steps.length) return;
     var main = document.getElementById('main');
-    if (!main || main.classList.contains('hidden')) return;
+    var cover = document.getElementById('cover');
+    if (!main || main.classList.contains('hidden')) {
+      if (cover) cover.classList.remove('hidden');
+      updateOpenButton();
+      maybeAutoHowTo();
+      return;
+    }
     if (viewScope !== studentScope()) {
       main.classList.add('hidden');
-      var cover = document.getElementById('cover');
       if (cover) cover.classList.remove('hidden');
       step = 0; pi = 0; si = 0; viewScope = studentScope();
       updateOpenButton();
+      maybeAutoHowTo();
       return;
     }
     paintTabs();
-    var cur = steps[step];
-    if (cur && isStepDone(cur)) {
-      var sp = startSpot();
-      if (sp.step !== step || sp.page !== pi) { si = sp.si || 0; go(sp.step, sp.page); }
-      else if (sp.si != null && sp.si !== si) { si = sp.si; renderStep(); }
-    }
   }
   function finishCloudLoad(tok) {
     if (tok !== loadToken) return;
@@ -174,13 +202,6 @@
       finishCloudLoad(tok);
       return;
     }
-    setTimeout(function () {
-      if (tok !== loadToken || !cloudLoading) return;
-      cloudLoading = false;
-      updateOpenButton();
-      flushCloudWaiters();
-      refreshOpenView();
-    }, 3500);
     MRJ_AUTH.loadPack('readers').then(function (r) {
       if (tok !== loadToken) return;
       if (r && r.ok) {
@@ -189,7 +210,9 @@
         var localBooks = REC.books || {};
         var mergedBooks = mergeBooks(localBooks, cloud.books || {});
         REC = Object.assign({}, cloud, REC, { books: mergedBooks });
+        if (cloud.howtoSeen || REC.howtoSeen) REC.howtoSeen = 1;
         saveLocal(REC);
+        rememberPack(REC);
         var differs = JSON.stringify(mergedBooks) !== JSON.stringify(cloud.books || {});
         if (differs) { cloudDirty = true; }
         finishCloudLoad(tok);
@@ -228,23 +251,34 @@
       if (epoch !== authEpoch) return;
       if (cloudDirty) scheduleCloud(retry ? 4000 : 250);
     }
-    MRJ_AUTH.loadPack('readers').then(function (r) {
-      if (epoch !== authEpoch) return;
-      if (!r || !r.ok) {
-        if (!r || (r.error !== 'bad_token' && r.error !== 'stale_session')) cloudDirty = true;
-        again(!!cloudDirty); return;
-      }
-      var cloud = {};
-      if (r.progress_json) { try { cloud = JSON.parse(r.progress_json) || {}; } catch (e) { cloud = {}; } }
+    function saveMerged(cloud) {
+      cloud = cloud || {};
       var mergedBooks = mergeBooks(REC.books || {}, cloud.books || {});
       REC = Object.assign({}, cloud, REC, { books: mergedBooks });
+      if (cloud.howtoSeen || REC.howtoSeen) REC.howtoSeen = 1;
       saveLocal(REC);
+      rememberPack(REC);
       return MRJ_AUTH.savePack('readers', JSON.stringify(REC)).then(function (s) {
         if (epoch !== authEpoch) return;
         if (s && s.ok) { again(false); }
         else { cloudDirty = true; again(true); }
       });
-    }).catch(function () {
+    }
+    function loadThenSave() {
+      return MRJ_AUTH.loadPack('readers').then(function (r) {
+        if (epoch !== authEpoch) return;
+        if (!r || !r.ok) {
+          if (!r || (r.error !== 'bad_token' && r.error !== 'stale_session')) cloudDirty = true;
+          again(!!cloudDirty); return;
+        }
+        var cloud = {};
+        if (r.progress_json) { try { cloud = JSON.parse(r.progress_json) || {}; } catch (e) { cloud = {}; } }
+        rememberPack(cloud);
+        return saveMerged(cloud);
+      });
+    }
+    var job = packFresh() ? saveMerged(lastCloudPack) : loadThenSave();
+    Promise.resolve(job).catch(function () {
       if (epoch !== authEpoch) return;
       cloudDirty = true; again(true);
     });
@@ -260,10 +294,12 @@
     if (cloudRetry) { clearTimeout(cloudRetry); cloudRetry = null; }
     cloudWorking = false; cloudStarted = false; cloudLoading = false; cloudReady = false;
     cloudDirty = false; cloudQueued = false; cloudWaiters = [];
+    lastCloudPack = null; lastPackAt = 0;
     var l = local();
-    REC = { books: (l && l.books) || {} };
+    REC = { books: (l && l.books) || {}, howtoSeen: l && l.howtoSeen };
     updateOpenButton();
     loadCloudProgress();
+    maybeAutoHowTo();
   }
   function bookState() { return (REC.books && REC.books[B.id]) || {}; }
   function rawBookState() { return (REC.books && REC.books[B.id]) || {}; }
@@ -283,6 +319,7 @@
   document.addEventListener('mrj-auth-ready', function () {
     var s = studentScope();
     if (s !== lastAuthStudent) authTick();
+    else maybeAutoHowTo();
   });
   function flushHidden() {
     if (cloudDirty && cloudReady && signedStudent()) {
@@ -396,12 +433,13 @@
     host.appendChild(tin);
     var toks = tokens(text), wi = 0;
     var rd = bookState().readWords || {};
+    var tp = bookState().readTapped || {};
     toks.forEach(function (t) {
       if (/^[A-Za-z0-9]/.test(t)) {
         var s = el('span', 'w', t);
         s.dataset.i = wi;
         s.dataset.w = t.replace(/[^A-Za-z0-9'’\-]/g, '');
-        if (rd[page + ':' + wi]) s.classList.add('hl');
+        if (rd[page + ':' + wi] || tp[page + ':' + wi]) s.classList.add('hl');
         if (mode === 'read') {
           var holdTimer = 0, didHold = false, downX = 0, downY = 0, speakTimer = 0;
           function cancelHold() {
@@ -499,23 +537,57 @@
     if (!media) return;
     var pad = (n < 10 ? '0' : '') + n;
     var names = [asset('p' + pad + '.mp4'), asset('p' + n + '.mp4')];
-    (function tryAt(i) {
-      if (i >= names.length) return;
-      var src = names[i];
-      fetch(src, { method: 'HEAD' }).then(function (r) {
-        if (!r.ok) { tryAt(i + 1); return; }
-        var v = document.createElement('video');
-        v.playsInline = true; v.loop = true; v.muted = true; v.preload = 'none';
-        v.setAttribute('class', 'clipvideo');
-        v.src = src;
-        var b = el('button', 'clipbtn', '\u25B6 Watch it move');
-        b.onclick = function () {
-          v.classList.add('on'); b.classList.add('gone');
-          var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
-        };
-        media.appendChild(v); media.appendChild(b);
-      }).catch(function () { tryAt(i + 1); });
-    })(0);
+    var img = media.querySelector('img');
+    var poster = (img && img.getAttribute('src')) || asset('p' + n + '.jpg');
+    var v = document.createElement('video');
+    v.className = 'clipvideo';
+    v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'none';
+    v.setAttribute('muted', '');
+    v.setAttribute('loop', '');
+    v.setAttribute('playsinline', '');
+    v.setAttribute('preload', 'none');
+    v.poster = poster;
+    var b = el('button', 'clipbtn', '\u25B6 Watch it move');
+    var nameIdx = 0, started = false, failed = false;
+    function hideClip() {
+      failed = true;
+      try { v.pause(); } catch (e) {}
+      v.removeAttribute('src');
+      try { v.load(); } catch (e2) {}
+      if (v.parentNode) v.parentNode.removeChild(v);
+      if (b.parentNode) b.parentNode.removeChild(b);
+    }
+    function tryPlay() {
+      var pr = v.play();
+      if (pr && pr.catch) pr.catch(function () {});
+    }
+    function startClip() {
+      if (failed || started) return;
+      started = true;
+      v.src = names[nameIdx];
+      v.classList.add('on');
+      b.classList.add('gone');
+      tryPlay();
+    }
+    v.onerror = function () {
+      if (failed) return;
+      nameIdx++;
+      if (nameIdx < names.length) {
+        v.src = names[nameIdx];
+        tryPlay();
+        return;
+      }
+      hideClip();
+    };
+    v.onloadeddata = function () {
+      if (failed) return;
+      v.classList.add('on');
+      b.classList.add('gone');
+      tryPlay();
+    };
+    b.onclick = startClip;
+    media.appendChild(v);
+    media.appendChild(b);
   }
 
   function loadTimings() {
@@ -540,12 +612,12 @@
   }
   function isStepDone(s) {
     var x = st();
-    if (x.done) return true;
+    if (bookComplete(x)) return true;
     if (s === 'listen') return !!(x.done_listen || x.heardAll);
     if (s === 'read') return !!x.done_read;
     if (s === 'song') return !!x.done_song;
     if (s === 'say') return !!x.sayDone;
-    if (s === 'quiz') return !!x.done;
+    if (s === 'quiz') return quizCompleteState(x);
     return false;
   }
   function paintTabs() {
@@ -587,7 +659,7 @@
   function flexStart() { return !!(B && levelIndex(B.level) >= levelIndex('K')); }
   function startSpot() {
     var pos = readPos();
-    if (st().done) {
+    if (bookComplete(st())) {
       var q0 = steps.indexOf('quiz');
       return { step: q0 > -1 ? q0 : 0, page: 0, si: 0 };
     }
@@ -669,12 +741,17 @@
     function playNow() {
       stopAudio();
       nb.disabled = !(played || known || heardPage);
-      playPageAudio(pi, heard);
+      var hint = $('#cnt', c);
+      if (hint) hint.textContent = (pi + 1) + ' / ' + B.pages.length;
+      playPageAudio(pi, heard, function () {
+        nb.disabled = !(played || known || heardPage);
+        if (hint) hint.textContent = 'Tap Listen to try again';
+      });
     }
     $('#again', c).onclick = playNow;
     playNow();
   }
-  function playPageAudio(p, onend) {
+  function playPageAudio(p, onend, onfail) {
     stopAudio();
     var gen = ++audGen;
     var a = new Audio(asset('p' + (p + 1) + '.mp3'));
@@ -736,13 +813,19 @@
       if (gen !== audGen) return;
       finishPage();
     };
+    function failPlay() {
+      if (gen !== audGen || finished) return;
+      finished = true;
+      clearHighlight();
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      onfail && onfail();
+    }
+    a.onerror = failPlay;
     apply();
     raf = requestAnimationFrame(tick);
     var pr = a.play();
     if (pr && pr.catch) pr.catch(function () {
-      if (gen !== audGen) return;
-      clearHighlight();
-      onend && onend();
+      failPlay();
     });
   }
 
@@ -1040,6 +1123,8 @@
     if (idx != null) qi = idx;
     if (!B.quiz || !B.quiz.length) return finishQuiz();
     if (qi < 0 || qi >= B.quiz.length) qi = 0;
+    quizSubmitting = false;
+    finishQuiz.busy = false;
     var q = B.quiz[qi];
     var info = quizInfo();
     var tryNo = info.attempts.length + 1;
@@ -1081,6 +1166,7 @@
     fitQuiz();
     if (window.requestAnimationFrame) requestAnimationFrame(fitQuiz);
     $('#done', c).onclick = function () {
+      if (quizSubmitting) return;
       var miss = [];
       for (var k = 0; k < B.quiz.length; k++) {
         if (answers[k] == null) miss.push(k + 1);
@@ -1090,17 +1176,31 @@
         renderQuiz(miss[0] - 1);
         return;
       }
+      quizSubmitting = true;
+      this.disabled = true;
       finishQuiz();
     };
     $('#hear', c).onclick = function () { playQuizAudio(q); };
     playQuizAudio(q);
   }
   function finishQuiz() {
+    if (finishQuiz.busy) return;
+    finishQuiz.busy = true;
+    if (quizInfo().attempts.length >= 3 && !quizActive) {
+      finishQuiz.busy = false;
+      quizSubmitting = false;
+      return renderQuizResult(quizInfo().qz, quizInfo().attempts);
+    }
     stopAudio();
     quizActive = false;
     quizHint = '';
     var info = quizInfo();
     var attempts = info.attempts.slice();
+    if (attempts.length >= 3) {
+      quizSubmitting = false;
+      finishQuiz.busy = false;
+      return renderQuizResult(info.qz, attempts);
+    }
     var right = 0, wrong = [];
     B.quiz.forEach(function (q, i) {
       var correct = (q.answer != null ? q.answer : q.a);
@@ -1115,12 +1215,15 @@
     };
     attempts.push(attempt);
     var perfect = right === total;
+    var complete = perfect || attempts.length >= 3;
     var qz = {
       attempts: attempts, last: attempt, attemptsCount: attempts.length,
       best: attempts.reduce(function (m, a) { return Math.max(m, a.right); }, 0),
       perfect: attempts.some(function (a) { return a.perfect; })
     };
-    setState({ quiz: qz, done: true, doneQuiz: perfect || attempts.length >= 3 });
+    setState({ quiz: qz, done: complete, doneQuiz: complete });
+    quizSubmitting = false;
+    finishQuiz.busy = false;
     paintTabs();
     scorePost('quiz', right, total, {
       itemType: 'quiz', attemptIndex: n,
@@ -1312,7 +1415,12 @@
     showReviewQuestion(0);
     $('#backshelf', c).onclick = function () { reviewAttempt = null; location.href = '../../index.html'; };
     var rb = $('#retry', c);
-    if (rb) rb.onclick = function () { stopAudio(); reviewAttempt = null; qi = 0; answers = []; quizActive = true; quizHint = ''; renderQuiz(); };
+    if (rb) rb.onclick = function () {
+      stopAudio(); reviewAttempt = null; qi = 0; answers = []; quizActive = true; quizHint = ''; quizSubmitting = false;
+      setState({ done: false, doneQuiz: false });
+      paintTabs();
+      renderQuiz();
+    };
     var hr = $('#hearreplay', c);
     if (hr) hr.onclick = function () { stopAudio(); playReviewAudio(0); };
     if (autoPlay) playReviewAudio(0);
@@ -1339,21 +1447,46 @@
   }
 
   /* ---------- how to ---------- */
+  function howToSeenKey() {
+    var sc = studentScope();
+    return sc ? 'rdr:' + sc + ':howto' : 'rdr:howto';
+  }
+  function howToSeen() {
+    if (REC && REC.howtoSeen) return true;
+    try { if (localStorage.getItem(howToSeenKey())) return true; } catch (e) {}
+    return false;
+  }
+  function markHowToSeen() {
+    REC = REC || { books: {} };
+    REC.howtoSeen = 1;
+    saveLocal(REC);
+    try { localStorage.setItem(howToSeenKey(), '1'); } catch (e) {}
+    if (signedStudent()) cloudPush(false);
+  }
   function howTo() {
+    if (document.querySelector('.sheet')) return;
     var desc = {
-      listen: '<b>Listen.</b> Listen to each page. Tap Listen again as often as you like. The right arrow key goes to the next page and the left arrow key goes back.',
-      read: earlyReadGate() ? '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. Highlight every word on the page to go on. The right arrow key goes to the next page and the left arrow key goes back.' : '<b>Read.</b> Click a word to highlight it, and click it again to remove the highlight. Click and hold a word to hear it. The right arrow key goes to the next page and the left arrow key goes back.',
-      song: '<b>Song.</b> Sing along if you want. It is optional.',
-      say: '<b>Say it.</b> Record the page and get a score. Try again or skip.',
-      quiz: '<b>Quiz.</b> Use the numbers at the top or the left and right arrow keys to go to any question. You can read a question without choosing an answer. Choose an answer for every question, then press Finished. You get up to 3 tries. After you finish, the numbers at the top turn green for right and red for wrong, and you can tap any number or use the arrow keys to see that one question and the answer you chose, nice and big. The correct answers are never shown.'
+      listen: '<span class="howto-ico" aria-hidden="true">🎧</span><b>Listen.</b> Hear each page. Tap <b>Listen again</b> as often as you like. Next stays locked until the page has played. If sound does not start, tap Listen again.',
+      read: earlyReadGate()
+        ? '<span class="howto-ico" aria-hidden="true">👆</span><b>Read.</b> Tap a word to colour it. Tap it again to clear the colour. Hold a word to hear it. Colour every word, then tap Next.'
+        : '<span class="howto-ico" aria-hidden="true">👆</span><b>Read.</b> Tap a word to colour it. Tap it again to clear the colour. Hold a word to hear it. Then tap Next.',
+      song: '<span class="howto-ico" aria-hidden="true">🎵</span><b>Song.</b> Sing along if you want. This part is optional.',
+      say: '<span class="howto-ico" aria-hidden="true">🎙️</span><b>Say it.</b> Tap the mic, say the sentence, and wait for your score. You can try again or skip.',
+      quiz: '<span class="howto-ico" aria-hidden="true">❓</span><b>Quiz.</b> Tap a number to jump to a question. Choose an answer for every question, then tap Finished. You get up to 3 tries. After that, green numbers are right and red numbers are wrong. Correct answers are never shown.'
     };
     var items = steps.map(function (s) { return '<li>' + desc[s] + '</li>'; }).join('');
     var d = el('div', 'sheet');
-    d.innerHTML = '<div class="in"><h2>How this book works</h2><ol>' + items +
+    d.innerHTML = '<div class="in"><div class="howto-hero"><span class="howto-q" aria-hidden="true">?</span><div><h2>How this book works</h2><p class="howto-lead">Follow the steps at the top. Tap the round ? any time to see this again.</p></div></div><ol>' + items +
       '</ol><button class="x">Got it</button></div>';
     document.body.appendChild(d);
-    $('.x', d).onclick = function () { d.remove(); };
-    d.onclick = function (e) { if (e.target === d) d.remove(); };
+    function closeSheet() { d.remove(); markHowToSeen(); }
+    $('.x', d).onclick = closeSheet;
+    d.onclick = function (e) { if (e.target === d) closeSheet(); };
+  }
+  function maybeAutoHowTo() {
+    if (!signedStudent() || howToSeen() || !B) return;
+    markHowToSeen();
+    howTo();
   }
 
   /* ---------- keyboard arrow navigation ---------- */
@@ -1413,7 +1546,6 @@
       $('.bcover p').textContent = coverSub;
       $('.back').onclick = function () { location.href = '../../index.html'; };
       $('#open').onclick = function () {
-        if (cloudLoading) return;
         viewScope = studentScope();
         $('#cover').classList.add('hidden');
         $('#main').classList.remove('hidden');
@@ -1425,9 +1557,11 @@
       $('#help').onclick = howTo;
       var l0 = local();
       REC.books = mergeBooks((l0 && l0.books) || {}, REC.books || {});
+      if (l0 && l0.howtoSeen) REC.howtoSeen = 1;
       lastAuthStudent = studentScope();
       updateOpenButton();
       loadCloudProgress();
+      maybeAutoHowTo();
       setInterval(authTick, 1000);
       document.addEventListener('keydown', arrowNav);
       window.addEventListener('resize', function () {
