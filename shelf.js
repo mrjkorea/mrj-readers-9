@@ -6,6 +6,7 @@
   var shelves = Array.prototype.slice.call(document.querySelectorAll('.shelf[id^="lv-"]'));
   if (!shelves.length) return;
   var cloudBooks = {};
+  var packLoaded = false;
   wrap.classList.add('one-level');
 
   function shelfLevel(sh) { return sh.id.slice(3); }
@@ -98,6 +99,20 @@
   function studentScope() {
     try { return window.MRJ_AUTH && MRJ_AUTH.student ? String(MRJ_AUTH.student() || '').trim().toLowerCase().replace(/\s+/g, ' ') : ''; } catch (e) { return ''; }
   }
+  function quizComplete(b) {
+    if (!b) return false;
+    if (b.doneQuiz) return true;
+    var qz = b.quiz || {};
+    if (qz.perfect) return true;
+    var n = Array.isArray(qz.attempts) ? qz.attempts.length : (Number(qz.attemptsCount) || 0);
+    return n >= 3;
+  }
+  function bookComplete(b) {
+    if (!b) return false;
+    if (quizComplete(b)) return true;
+    if (b.quiz && ((b.quiz.attempts && b.quiz.attempts.length) || b.quiz.last)) return false;
+    return !!b.done;
+  }
   function localDoneBooks() {
     var out = {}, sc = studentScope(), prefix = sc ? 'rdr:' + sc + ':' : '';
     try {
@@ -114,7 +129,7 @@
           if (o && o.books) {
             Object.keys(o.books).forEach(function (id) {
               var b = o.books[id];
-              if (b && b.done) out[id] = b;
+              if (bookComplete(b)) out[id] = b;
             });
           }
         } catch (e) {}
@@ -125,7 +140,7 @@
   function doneBooks() {
     var out = localDoneBooks();
     Object.keys(cloudBooks || {}).forEach(function (id) {
-      if (cloudBooks[id] && cloudBooks[id].done) out[id] = cloudBooks[id];
+      if (bookComplete(cloudBooks[id])) out[id] = cloudBooks[id];
     });
     return out;
   }
@@ -138,7 +153,7 @@
     links.forEach(function (a) {
       var id = bookIdFromHref(a.getAttribute('href'));
       if (!id) return;
-      var done = !!(books[id] && books[id].done);
+      var done = !!(books[id] && bookComplete(books[id]));
       a.classList.toggle('done', done);
       if (done) {
         if (!a.querySelector('.donebadge')) {
@@ -162,8 +177,12 @@
   }
   paintDone(doneBooks());
 
+  function authCanLoad() {
+    return !!(window.MRJ_AUTH && typeof MRJ_AUTH.loadPack === 'function');
+  }
   function loadCloud() {
-    if (!(window.MRJ_AUTH && typeof MRJ_AUTH.loadPack === 'function')) return;
+    if (packLoaded || !authCanLoad()) return;
+    packLoaded = true;
     try {
       MRJ_AUTH.loadPack('readers').then(function (r) {
         if (r && r.progress_json) {
@@ -173,11 +192,15 @@
             paintDone(doneBooks());
           }
         }
-      }).catch(function () {});
-    } catch (e) {}
+      }).catch(function () { packLoaded = false; });
+    } catch (e) { packLoaded = false; }
   }
-  loadCloud();
-  document.addEventListener('mrj-auth-ready', function () { paintDone(doneBooks()); loadCloud(); });
+  function maybeLoadPack() {
+    paintDone(doneBooks());
+    loadCloud();
+  }
+  document.addEventListener('mrj-auth-ready', maybeLoadPack);
+  if (authCanLoad()) maybeLoadPack();
   window.addEventListener('pageshow', function () { paintDone(doneBooks()); });
   window.addEventListener('storage', function () { paintDone(doneBooks()); });
 })();
