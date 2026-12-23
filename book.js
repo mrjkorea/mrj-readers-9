@@ -536,7 +536,8 @@
   function addClip(media, n) {
     if (!media) return;
     var pad = (n < 10 ? '0' : '') + n;
-    var names = [asset('p' + pad + '.mp4'), asset('p' + n + '.mp4')];
+    var remote = 'https://mrj-videos.b-cdn.net/reader-clips/' + encodeURIComponent(B.level || '') + '/' + encodeURIComponent(B.id) + '_p' + pad + '.mp4';
+    var names = [asset('p' + pad + '.mp4'), remote, asset('p' + n + '.mp4')];
     var img = media.querySelector('img');
     var poster = (img && img.getAttribute('src')) || asset('p' + n + '.jpg');
     var v = document.createElement('video');
